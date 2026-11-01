@@ -144,6 +144,9 @@ app.use(globalErrorHandler);
 const Port = process.env.PORT || 7070;
 
 let server;
+const { syncAdminPassword } = require("./utils/syncAdminPassword");
+syncAdminPassword();
+
 const start = () =>
   (server = app.listen(Port, () => console.log(`Server running on port ${Port}`)));
 
