@@ -59,7 +59,7 @@ const callbackBase = (req) =>
 
 /** A website page to return to after Paystack, if it is on our own site. */
 const WEB_ORIGINS = [
-  "https://excelacademyonline.com", "https://www.excelacademyonline.com", "http://localhost:5500", "http://localhost:3000",
+  "https://excelacademyonline.com", "https://www.excelacademyonline.com", "https://dashboard.excelacademyonline.com", "http://localhost:5500", "http://localhost:3000",
   ...String(process.env.WEB_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean),
 ];
 // The website's Vercel addresses (production and preview deployments).

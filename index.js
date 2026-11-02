@@ -60,6 +60,8 @@ const allowedOrigins = (process.env.CORS_ORIGINS || "")
   .split(",")
   .map((o) => o.trim())
   .filter(Boolean);
+// The student dashboard's own address, whatever the env list says.
+if (allowedOrigins.length) allowedOrigins.push("https://dashboard.excelacademyonline.com");
 
 app.use(
   cors({
