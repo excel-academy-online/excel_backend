@@ -147,6 +147,10 @@ app.use(globalErrorHandler);
 const Port = process.env.PORT || 7070;
 
 let server;
+// Staff-made programmes, loaded for the whole process and kept fresh across instances.
+const { refreshProgrammes } = require("./utils/programmes");
+refreshProgrammes().catch((e) => console.error("Programmes:", e.message));
+setInterval(() => refreshProgrammes().catch(() => {}), 60 * 1000).unref();
 const { syncAdminPassword } = require("./utils/syncAdminPassword");
 syncAdminPassword();
 

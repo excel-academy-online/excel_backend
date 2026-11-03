@@ -31,6 +31,25 @@ const PROGRAMMES = [
 ];
 
 const CODES = new Set(PROGRAMMES.map((p) => p.code));
+const BUILT_IN = PROGRAMMES.map((p) => ({ ...p }));
+
+/**
+ * Staff edits and new programmes live in programmeConfig/{CODE}. They are laid
+ * over the built-in list in place, so everything holding PROGRAMMES or CODES
+ * sees them. `configured` tells the app and website which entries to take.
+ */
+async function refreshProgrammes() {
+  const { db } = require("../firebaseadminvar");
+  const snap = await db.collection("programmeConfig").get();
+  const config = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+  const merged = BUILT_IN.map((p) => (config[p.code] ? { ...p, label: config[p.code].label || p.label, levels: config[p.code].levels || p.levels, configured: true } : p));
+  for (const [code, c] of Object.entries(config)) {
+    if (!BUILT_IN.some((p) => p.code === code)) merged.push({ code, label: c.label || code, levels: c.levels || [], configured: true, custom: true });
+  }
+  PROGRAMMES.splice(0, PROGRAMMES.length, ...merged);
+  CODES.clear();
+  merged.forEach((p) => CODES.add(p.code));
+}
 const ICAN_PROGRAM_ID = "R24tuQ4ycfBXOFaZHKjI";
 
 /** Programme code from a course title prefix, for courses not tagged yet. */
@@ -47,4 +66,4 @@ function programFromTitle(course) {
 /** The programme the app lists a course under ("" = none). */
 const programmeOf = (course) => (CODES.has(course.program) ? course.program : programFromTitle(course));
 
-module.exports = { PROGRAMMES, CODES, programFromTitle, programmeOf };
+module.exports = { PROGRAMMES, CODES, programFromTitle, programmeOf, refreshProgrammes };

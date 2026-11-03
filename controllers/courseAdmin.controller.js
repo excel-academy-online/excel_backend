@@ -13,12 +13,57 @@
 const { db } = require("../firebaseadminvar");
 const AppError = require("../utils/errors/AppError");
 const catchAsync = require("../utils/errors/catchAsync");
-const { PROGRAMMES, CODES, programmeOf } = require("../utils/programmes");
+const { PROGRAMMES, CODES, programmeOf, refreshProgrammes } = require("../utils/programmes");
 
 const norm = (s) => String(s || "").trim().toUpperCase();
 
+const cleanLevels = (levels) => [...new Set((Array.isArray(levels) ? levels : []).map(norm).filter(Boolean))].slice(0, 30);
+
+/** GET /api/course/programmes/public - the list the app and website read. */
+exports.PublicProgrammes = catchAsync(async (req, res) => {
+  await refreshProgrammes();
+  res.status(200).json({ status: "ok", message: "Programmes", data: PROGRAMMES.filter((p) => p.configured) });
+});
+
+/** POST /api/course/programmes { code, label, levels } */
+exports.AddProgramme = catchAsync(async (req, res, next) => {
+  await refreshProgrammes();
+  const code = norm((req.body || {}).code);
+  const label = String((req.body || {}).label || "").trim().slice(0, 120);
+  if (!/^[A-Z0-9]{2,12}$/.test(code)) return next(new AppError("Use 2-12 letters or numbers for the code", 400));
+  if (!label) return next(new AppError("Enter the programme's full name", 400));
+  if (CODES.has(code)) return next(new AppError(`${code} already exists`, 409));
+  await db.collection("programmeConfig").doc(code).set({ label, levels: cleanLevels(req.body.levels), createdAt: new Date().toISOString() });
+  await refreshProgrammes();
+  res.status(201).json({ status: "ok", message: "Programme created", data: { code } });
+});
+
+/** PATCH /api/course/programmes/:code { label?, levels? } - a level in use can't be removed. */
+exports.EditProgramme = catchAsync(async (req, res, next) => {
+  await refreshProgrammes();
+  const code = norm(req.params.code);
+  const current = PROGRAMMES.find((p) => p.code === code);
+  if (!current) return next(new AppError("Programme not found", 404));
+  const b = req.body || {};
+  const levels = b.levels === undefined ? current.levels : cleanLevels(b.levels);
+  const courses = await db.collection("courses").get();
+  const stranded = new Set();
+  for (const d of courses.docs) {
+    const c = { id: d.id, ...d.data() };
+    const lvl = norm(c.level);
+    if (programmeOf(c) === code && current.levels.map(norm).includes(lvl) && !levels.includes(lvl)) stranded.add(lvl);
+  }
+  if (stranded.size) return next(new AppError(`Courses still use ${[...stranded].join(", ")}. Move them to another level first.`, 409));
+  const label = String(b.label ?? current.label).trim().slice(0, 120);
+  if (!label) return next(new AppError("Enter the programme's full name", 400));
+  await db.collection("programmeConfig").doc(code).set({ label, levels, updatedAt: new Date().toISOString() }, { merge: true });
+  await refreshProgrammes();
+  res.status(200).json({ status: "ok", message: "Programme updated", data: { code } });
+});
+
 /** GET /api/course/programmes */
 exports.ListProgrammes = catchAsync(async (req, res) => {
+  await refreshProgrammes();
   const snap = await db.collection("courses").get();
   const stats = Object.fromEntries(PROGRAMMES.map((p) => [p.code, { courses: 0, live: 0, levels: {} }]));
   const courseProgramme = {};
