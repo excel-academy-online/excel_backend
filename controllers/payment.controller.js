@@ -210,6 +210,7 @@ async function fulfil(reference, paid) {
 /** Spends the credit this payment used and awards a new one if it qualifies. */
 async function settleBonus(payment) {
   try {
+    if (payment.couponCode) await require("./coupon.controller").markCouponUsed(payment.couponCode).catch(() => {});
     const used = toInt(payment.creditUsedNaira);
     const earned = toInt(payment.subtotalNaira || payment.amountKobo / 100) >= BONUS_THRESHOLD ? BONUS_NAIRA : 0;
     if (!used && !earned) return;
@@ -269,8 +270,10 @@ module.exports.InitializePayment = catchAsync(async (req, res, next) => {
 
   const reference = `ea_${req.uid.slice(0, 8)}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
   // Gift-box credit comes off the price (never below the minimum charge).
-  const creditUsed = Math.min(await bonusBalance(req.uid), Math.max(0, total - MIN_CHARGE_NAIRA));
-  const amountKobo = (total - creditUsed) * 100;
+  const coupon = await require("./coupon.controller").resolveCoupon(req.body && req.body.coupon, total, MIN_CHARGE_NAIRA);
+  const afterCoupon = total - coupon.discount;
+  const creditUsed = Math.min(await bonusBalance(req.uid), Math.max(0, afterCoupon - MIN_CHARGE_NAIRA));
+  const amountKobo = (afterCoupon - creditUsed) * 100;
 
   // Recorded before Paystack is called, so a webhook can never arrive for a
   // reference we have no record of.
@@ -282,6 +285,8 @@ module.exports.InitializePayment = catchAsync(async (req, res, next) => {
     amountKobo,
     subtotalNaira: total,
     creditUsedNaira: creditUsed,
+    couponCode: coupon.code || null,
+    couponDiscountNaira: coupon.discount,
     status: "pending",
     createdAt: new Date().toISOString(),
   });

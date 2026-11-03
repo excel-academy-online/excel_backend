@@ -83,6 +83,7 @@ router.get("/getEnrolledStudentsByCourseId", ...requireAdmin, getEnrolledStudent
 const courseAdmin = require("../controllers/courseAdmin.controller");
 router.get("/programmes", ...requireAdmin, courseAdmin.ListProgrammes);
 router.patch("/:courseId/edit", ...requireAdmin, courseAdmin.UpdateCourse);
+router.patch("/:courseId/reorder", ...requireAdmin, courseAdmin.Reorder);
 
 // Course reviews: anyone reads, enrolled students write their own.
 const reviews = require("../controllers/review.controller");

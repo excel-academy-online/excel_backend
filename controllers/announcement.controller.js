@@ -229,7 +229,7 @@ module.exports.AddAnnouncement = catchAsync(async (req, res, next) => {
         res.status(200).json({
           status: "ok",
           message: "Announcement added successfully",
-          data: {},
+          data: { id: userRef.id },
         });
       }
     );
@@ -242,7 +242,7 @@ module.exports.AddAnnouncement = catchAsync(async (req, res, next) => {
     res.status(200).json({
       status: "ok",
       message: "Announcement added successfully",
-      data: {},
+      data: { id: userRef.id },
     });
   }
 });

@@ -112,6 +112,7 @@ app.use("/api/auth", userRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/dashboard", dashboardRouter);
 app.use("/api/course", courseRouter);
+app.use("/api/coupons", require("./routes/coupon.routes"));
 app.use("/api/gamification", gamification);
 app.use("/api/roles", roles);
 app.use("/api/community", community);

@@ -50,6 +50,44 @@ exports.ListProgrammes = catchAsync(async (req, res) => {
   });
 });
 
+/**
+ * PATCH /api/course/:courseId/reorder
+ * { order: [sessionId...] } puts sections in that order;
+ * { sessionId, contentOrder: [index...] } reorders the lessons inside one.
+ * Anything not listed stays, at the end, so a stale list can't lose content.
+ */
+exports.Reorder = catchAsync(async (req, res, next) => {
+  const ref = db.collection("courses").doc(String(req.params.courseId));
+  const snap = await ref.get();
+  if (!snap.exists) return next(new AppError("Course not found", 404));
+  const lessons = snap.data().lesson || [];
+  const b = req.body || {};
+  const idOf = (l) => String(l.session_id ?? l.id ?? "");
+  const arrange = (list, keys, keyOf) => {
+    const rest = [...list];
+    const out = [];
+    for (const k of keys) {
+      const at = rest.findIndex((x, i) => keyOf(x, i) === String(k));
+      if (at >= 0) out.push(rest.splice(at, 1)[0]);
+    }
+    return [...out, ...rest];
+  };
+  let next_;
+  if (Array.isArray(b.order)) {
+    next_ = arrange(lessons, b.order, idOf);
+  } else if (b.sessionId && Array.isArray(b.contentOrder)) {
+    next_ = lessons.map((l) => {
+      if (idOf(l) !== String(b.sessionId)) return l;
+      const items = (l.content || []).map((c, i) => ({ c, i }));
+      return { ...l, content: arrange(items, b.contentOrder, (x) => String(x.i)).map((x) => x.c) };
+    });
+  } else {
+    return next(new AppError("Nothing to reorder", 400));
+  }
+  await ref.update({ lesson: next_ });
+  res.status(200).json({ status: "ok", message: "Order saved", data: {} });
+});
+
 /** PATCH /api/course/:courseId/edit  { title?, description?, price?, cancelPrice?, program?, level?, package?, status?, isFree? } */
 exports.UpdateCourse = catchAsync(async (req, res, next) => {
   const ref = db.collection("courses").doc(String(req.params.courseId));
