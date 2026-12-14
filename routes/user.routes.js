@@ -35,6 +35,9 @@ router.post("/toggleUserStatus", ...requireAdmin, toggleUserStatus);
 router.get("/all-users", ...requireAdmin, FetchAllUsers);
 router.get("/fetch-by-gender", ...requireAdmin, require("../controllers/adminTools.controller").UsersByGender);
 
+// A student deletes their own account (Google Play requirement).
+router.delete("/account", requireAuth, StrictLimiter, require("../controllers/deleteAccount.controller").DeleteMyAccount);
+
 router.get("/fetch-user/:id", requireAuth, requireSelfOrAdmin("id"), FetchUserDetails);
 
 module.exports = router;
