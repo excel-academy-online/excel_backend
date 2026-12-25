@@ -255,6 +255,8 @@ module.exports.getStudentDetail = catchAsync(async (req, res, next) => {
 // have none), so the list showed a fraction of them. A student is anyone who
 // isn't staff. Admin SDK, cached briefly: the dashboard asks several times.
 let studentsCache = null;
+module.exports.clearStudentsCache = () => { studentsCache = null; };
+
 module.exports.GetAllStudents = catchAsync(async (req, res) => {
   const { db, admin } = require("../firebaseadminvar");
   if (!studentsCache || Date.now() - studentsCache.at > 30 * 1000) {

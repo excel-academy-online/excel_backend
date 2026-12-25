@@ -13,6 +13,7 @@ const docRef = (col, id) => ({
     const v = store[col][id];
     return { id, exists: v !== undefined, data: () => (v === undefined ? undefined : JSON.parse(JSON.stringify(v))) };
   },
+  async delete() { delete store[col][id]; },
   async set(val, opts) {
     store[col][id] = opts && opts.merge ? { ...(store[col][id] || {}), ...JSON.parse(JSON.stringify(val)) } : JSON.parse(JSON.stringify(val));
   },
@@ -134,6 +135,15 @@ async function test(name, fn) {
     await run(m.Discard, { uid: "u1", params: { courseId: "c1" } });
     const { r } = await run(m.GetOne, { uid: "u1", params: { courseId: "c1" } });
     assert.strictEqual(r.body.data.inProgress, false);
+  });
+
+  await test("staff can delete a mock exam; students' results stay", async () => {
+    const { r } = await run(m.AdminDelete, { uid: "staff", params: { courseId: "c1" } });
+    assert.strictEqual(r.code, 200);
+    assert.strictEqual(store.mockExams.c1, undefined);
+    assert.ok(store.mockAttempts.u1_c1.history.length);
+    const again = await run(m.AdminDelete, { uid: "staff", params: { courseId: "c1" } });
+    assert.strictEqual(again.err.statusCode, 404);
   });
 
   console.log(`\n${passed}/${passed + failed} checks passed.`);

@@ -21,6 +21,10 @@ router.post("/session/release", requireAuth, device.Release);
 router.get("/:uid/device", ...requireAdmin, device.GetDevice);
 router.delete("/:uid/device", ...requireAdmin, device.ForceRelease);
 
+// Staff delete a student. Payment records stay, and paid courses come back
+// if the person signs up again with the same email.
+router.delete("/:uid", ...requireAdmin, require("../controllers/deleteAccount.controller").AdminDeleteStudent);
+
 // Restoring pre-migration purchases. The email comes from the verified token,
 // so a student can only ever claim their own.
 router.get("/recovery", requireAuth, CheckRecovery);

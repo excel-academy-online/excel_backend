@@ -296,6 +296,17 @@ exports.AdminSave = catchAsync(async (req, res) => {
   res.status(200).json({ status: "ok", message: "Mock exam saved", data: { courseId, questionCount: clean.length } });
 });
 
+/**
+ * DELETE /api/mock-exams/admin/:courseId - remove a course's mock exam.
+ * Results students already have stay in mockAttempts.
+ */
+exports.AdminDelete = catchAsync(async (req, res) => {
+  const ref = db.collection(EXAMS).doc(String(req.params.courseId));
+  if (!(await ref.get()).exists) throw new AppError("Mock exam not found", 404);
+  await ref.delete();
+  res.status(200).json({ status: "ok", message: "Mock exam deleted", data: { courseId: ref.id } });
+});
+
 /** POST /api/mock-exams/admin/:courseId/status { status: 1|0 } - publish or hide. */
 exports.AdminSetStatus = catchAsync(async (req, res) => {
   const ref = db.collection(EXAMS).doc(String(req.params.courseId));

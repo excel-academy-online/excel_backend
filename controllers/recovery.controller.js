@@ -79,7 +79,9 @@ module.exports.CheckRecovery = catchAsync(async (req, res, next) => {
   });
 });
 
-/** POST /api/students/recovery/claim */
+module.exports.emailKey = emailKey;
+
+/** POST /api/students/recovery/claim - see the top of this file. */
 module.exports.ClaimRecovery = catchAsync(async (req, res, next) => {
   const { email, doc } = await loadRecord(req);
   if (!email) {

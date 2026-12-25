@@ -6,6 +6,7 @@ const router = require("express").Router();
 router.get("/admin/all", ...requireAdmin, m.AdminList);
 router.get("/admin/:courseId", ...requireAdmin, m.AdminGet);
 router.put("/admin/:courseId", ...requireAdmin, m.AdminSave);
+router.delete("/admin/:courseId", ...requireAdmin, m.AdminDelete);
 router.post("/admin/:courseId/status", ...requireAdmin, m.AdminSetStatus);
 
 // Students' mock exams. Answers stay on the server until an attempt is submitted.
