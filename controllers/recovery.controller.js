@@ -12,11 +12,15 @@
  *   POST /api/students/recovery/claim  give it to me
  *
  * Both read the email from the verified Firebase token, never from the request
- * body - otherwise anyone could claim anyone else's purchases.
+ * body - otherwise anyone could claim anyone else's purchases. The student must
+ * also have confirmed that email (emailCheck.controller), because Firebase lets
+ * anyone sign up with any address.
  */
 const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
+
+const { emailVerified } = require("./emailCheck.controller");
 
 const RECOVERY = "studentRecovery";
 const ENROLLMENTS = "enrollments";
@@ -28,7 +32,19 @@ async function loadRecord(req) {
   const email = req.user && req.user.email;
   if (!email) return { email: null, doc: null };
   const doc = await db.collection(RECOVERY).doc(emailKey(email)).get();
-  return { email, doc: doc.exists ? doc : null };
+  // Two addresses can share a key (a.b@x and a_b@x): the record must be this one.
+  const saved = doc.exists && doc.data().email;
+  const mine = doc.exists && (!saved || String(saved).trim().toLowerCase() === email.trim().toLowerCase());
+  return { email, doc: mine ? doc : null };
+}
+
+/** Unclaimed old purchases on an email nobody has confirmed: which of these courses are in them? */
+async function unconfirmedPurchases(req, courseIds) {
+  const { doc } = await loadRecord(req);
+  if (!doc || doc.data().claimedByUid) return [];
+  const old = new Set((doc.data().courseIds || []).map(String));
+  const hits = courseIds.filter((id) => old.has(String(id)));
+  return hits.length && !(await emailVerified(req)) ? hits : [];
 }
 
 /** Courses the record refers to that still exist, with their titles. */
@@ -63,6 +79,14 @@ module.exports.CheckRecovery = catchAsync(async (req, res, next) => {
   }
 
   const record = doc.data();
+  if (record.claimedByUid !== req.uid && !(await emailVerified(req))) {
+    // Says that something is waiting, but not what: this may be a stranger.
+    return res.status(200).json({
+      status: "ok",
+      message: "Confirm your email to see your previous purchases",
+      data: { email, found: true, claimed: !!record.claimedByUid, needsEmailCheck: true, courses: [] },
+    });
+  }
   const courses = await resolveCourses(record.courseIds || []);
 
   res.status(200).json({
@@ -80,6 +104,7 @@ module.exports.CheckRecovery = catchAsync(async (req, res, next) => {
 });
 
 module.exports.emailKey = emailKey;
+module.exports.unconfirmedPurchases = unconfirmedPurchases;
 
 /** POST /api/students/recovery/claim - see the top of this file. */
 module.exports.ClaimRecovery = catchAsync(async (req, res, next) => {
@@ -109,6 +134,14 @@ module.exports.ClaimRecovery = catchAsync(async (req, res, next) => {
       status: "ok",
       message: "Already restored",
       data: { email, restored: [], alreadyClaimed: true },
+    });
+  }
+
+  if (!(await emailVerified(req))) {
+    return res.status(403).json({
+      status: "fail",
+      code: "email_not_confirmed",
+      message: "Confirm your email to get back the courses you bought before.",
     });
   }
 

@@ -79,7 +79,7 @@ async function test(name, fn) {
     assert.ok(store.enrollments.other_c1, "another student's course was removed");
   });
   await test("signing up again with the same email gives every course back", async () => {
-    const r = await run(ClaimRecovery, { uid: "u1new", user: { email: "ada@example.com" } });
+    const r = await run(ClaimRecovery, { uid: "u1new", user: { email: "ada@example.com", email_verified: true } });
     assert.strictEqual(r.code, 200, r.err && r.err.message);
     assert.deepStrictEqual(["c1", "c2", "c3"].map((c) => store.enrollments[`u1new_${c}`].status), ["active", "active", "active"]);
     assert.deepStrictEqual(store.studentRecovery.ada_example_com.orderIds, ["214"]);

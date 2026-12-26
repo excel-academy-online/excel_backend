@@ -24,9 +24,10 @@ const test = (name, fn) =>
 const store = { conversations: {}, messages: {} };   // messages: uid -> [{id,...}]
 const INCREMENT = Symbol("increment");
 const SERVER_TS = Symbol("serverTimestamp");
+let clock = 0; // always moves forward, so two messages never share a millisecond
 
 const resolve = (value, existing) => {
-  if (value === SERVER_TS) return Date.now();
+  if (value === SERVER_TS) return (clock = Math.max(clock + 1, Date.now()));
   if (value && value[INCREMENT]) return (existing || 0) + value.by;
   return value;
 };

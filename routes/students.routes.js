@@ -25,8 +25,14 @@ router.delete("/:uid/device", ...requireAdmin, device.ForceRelease);
 // if the person signs up again with the same email.
 router.delete("/:uid", ...requireAdmin, require("../controllers/deleteAccount.controller").AdminDeleteStudent);
 
-// Restoring pre-migration purchases. The email comes from the verified token,
-// so a student can only ever claim their own.
+// Confirming the account's email with a 6-digit code.
+const emailCheck = require("../controllers/emailCheck.controller");
+router.get("/email", requireAuth, emailCheck.Status);
+router.post("/email/send", requireAuth, emailCheck.Send);
+router.post("/email/verify", requireAuth, emailCheck.Verify);
+
+// Restoring pre-migration purchases. The email comes from the verified token
+// and must be confirmed, so a student can only ever claim their own.
 router.get("/recovery", requireAuth, CheckRecovery);
 router.post("/recovery/claim", requireAuth, ClaimRecovery);
 

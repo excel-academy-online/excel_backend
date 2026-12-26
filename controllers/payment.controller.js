@@ -259,6 +259,17 @@ module.exports.InitializePayment = catchAsync(async (req, res, next) => {
   const toBuy = docs.filter((d) => !owned.has(d.id));
   if (!toBuy.length) return next(new AppError("You already own these courses", 409));
 
+  // Bought before on the old website: confirming the email gives it back free.
+  const before = await require("./recovery.controller").unconfirmedPurchases(req, toBuy.map((d) => d.id));
+  if (before.length) {
+    const names = toBuy.filter((d) => before.includes(d.id)).map((d) => d.data().title || d.id);
+    return res.status(409).json({
+      status: "fail",
+      code: "email_not_confirmed",
+      message: `This email has already paid for ${names.join(", ")}. Confirm your email to get it back without paying again.`,
+    });
+  }
+
   const total = toBuy.reduce((sum, d) => sum + toInt(d.data().price), 0);
   if (total <= 0) return next(new AppError("These courses have no price set", 400));
 

@@ -30,6 +30,7 @@ const deleteStudentData = (uid) =>
     db.collection("studentProfiles").doc(uid).delete(),
     db.collection("avatars").doc(uid).delete(),
     db.collection("cartBonus").doc(uid).delete(),
+    db.collection("emailCodes").doc(uid).delete(),
     deleteDocWithItems("notifications", uid),
     deleteWhere("enrollments", "student_id", uid),
   ]);

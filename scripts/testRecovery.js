@@ -74,7 +74,7 @@ const run = (fn, req) =>
     fn(req, r, (err) => resolve({ r, err }));
   });
 
-const as = (uid, email) => ({ uid, user: { email }, role: "student" });
+const as = (uid, email) => ({ uid, user: { email, email_verified: true }, role: "student" });
 
 /* --------------------------------------------------------- tests */
 

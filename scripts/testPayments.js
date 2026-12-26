@@ -19,7 +19,7 @@ const test = (name, fn) =>
 
 /* ------------------------------------------------------------ stubs */
 
-const store = { courses: {}, enrollments: {}, payments: {}, orders: {}, cartBonus: {} };
+const store = { courses: {}, enrollments: {}, payments: {}, orders: {}, cartBonus: {}, studentRecovery: {} };
 const reset = () => {
   store.courses = {
     "wp-21": { title: "ICAN ATS 2", price: "12000", status: 1, lesson: [

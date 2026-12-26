@@ -1,6 +1,7 @@
 const catchAsync = require("../utils/errors/catchAsync");
 const PDFDocument = require("pdfkit");
 const fs = require("fs");
+const { sendMail } = require("../utils/mailer");
 
 const {
   admin,
@@ -36,7 +37,6 @@ const AppError = require("../utils/errors/AppError");
 // const { query } = require("express");
 const firestore = getFirestore();
 
-const nodemailer = require("nodemailer");
 
 const getCourseProgress = async (studentId, courseId) => {
   // const firestore = getFirestore();
@@ -66,25 +66,11 @@ const getCourseProgress = async (studentId, courseId) => {
 };
 
 const sendCertificateToStudent = async (studentEmail, certificateUrl) => {
-  console.log({ studentEmail });
-
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
-    port: 587,
-    auth: {
-      user: "tomiwaaderanti@gmail.com",
-      pass: "qitbnwkhotssvogn",
-    },
-  });
-
-  const mailOptions = {
-    from: "tomzyadex@gmail.com",
+  return sendMail({
     to: studentEmail,
     subject: "Your Course Completion Certificate",
     text: `Congratulations! You've successfully completed the course. You can download your certificate here: ${certificateUrl}`,
-  };
-
-  return transporter.sendMail(mailOptions);
+  });
 };
 
 const generateCertificateManual = (studentId, courseId, completionDate) => {
