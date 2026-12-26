@@ -252,7 +252,7 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
       type: "activities",
       title: `${message.senderName || "A student"} sent a question`,
       body: preview.slice(0, 140),
-      data: { screen: "support", studentUid },
+      data: { screen: "support", studentUid, studentName: message.senderName || "" },
     });
   }
 
