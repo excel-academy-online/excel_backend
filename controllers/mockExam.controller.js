@@ -6,6 +6,7 @@
  *                            questions: [{ id, question, options[], answer (index), explanation }] }
  *   mockAttempts/{uid}_{courseId}
  *       current: { order[], answers{qid: index}, remainingSec, startedAt, savedAt } | null
+ *       best: highest score ever (history only keeps the last ten)
  *       history: [{ at, score, correct, incorrect, omitted, total, timeSpentSec, review[] }]
  *
  * Answers never leave the server until an attempt is submitted. An attempt can
@@ -37,6 +38,12 @@ async function requireOwner(uid, courseId) {
 
 const attemptRef = (uid, courseId) => db.collection(ATTEMPTS).doc(`${uid}_${courseId}`);
 
+/** The highest score so far, or null. Older attempts have no `best` saved. */
+const bestOf = (attempt) => {
+  const scores = [attempt && attempt.best, ...((attempt && attempt.history) || []).map((h) => h.score)].filter((n) => typeof n === "number");
+  return scores.length ? Math.max(...scores) : null;
+};
+
 const summary = (exam, attempt) => {
   const history = (attempt && attempt.history) || [];
   const last = history[history.length - 1] || null;
@@ -51,7 +58,7 @@ const summary = (exam, attempt) => {
     answered: attempt && attempt.current ? Object.keys(attempt.current.answers || {}).length : 0,
     attempts: history.length,
     lastScore: last ? last.score : null,
-    bestScore: history.length ? Math.max(...history.map((h) => h.score)) : null,
+    bestScore: bestOf(attempt),
     lastAt: last ? last.at : null,
   };
 };
@@ -167,6 +174,7 @@ exports.Submit = catchAsync(async (req, res) => {
       chosen: chosen ?? null,
       correct: chosen === q.answer,
       explanation: q.explanation || "",
+      lessonId: q.lessonId || null,
     };
   });
   const correct = review.filter((r) => r.correct).length;
@@ -183,9 +191,11 @@ exports.Submit = catchAsync(async (req, res) => {
     timeSpentSec: exam.minutes * 60 - remainingSec,
     review,
   };
+  const previousBest = bestOf(snap.data());
+  const bestScore = Math.max(previousBest ?? 0, result.score);
   const history = [...((snap.data().history || []).slice(-9)), result];
-  await ref.set({ current: null, history }, { merge: true });
-  res.status(200).json({ status: "ok", message: "Mock exam submitted", data: { ...result, attempts: history.length } });
+  await ref.set({ current: null, history, best: bestScore }, { merge: true });
+  res.status(200).json({ status: "ok", message: "Mock exam submitted", data: { ...result, attempts: history.length, previousBest, bestScore } });
 });
 
 /** GET /api/mock-exams/:courseId/result - the latest marked attempt (solutions, statistics). */
@@ -193,7 +203,31 @@ exports.LastResult = catchAsync(async (req, res) => {
   const snap = await attemptRef(req.uid, req.params.courseId).get();
   const history = snap.exists ? snap.data().history || [] : [];
   if (!history.length) throw new AppError("You have not finished this mock exam yet", 404);
-  res.status(200).json({ status: "ok", message: "Result", data: { ...history[history.length - 1], attempts: history.length } });
+  res.status(200).json({ status: "ok", message: "Result", data: { ...history[history.length - 1], attempts: history.length, bestScore: bestOf(snap.data()) } });
+});
+
+/**
+ * POST /api/mock-exams/:courseId/report { questionId, reason? } - a student
+ * says a question is wrong. It joins the quiz question reports staff review.
+ */
+exports.Report = catchAsync(async (req, res) => {
+  await requireOwner(req.uid, req.params.courseId);
+  const exam = await loadExam(req.params.courseId);
+  const q = exam.questions.find((x) => x.id === String((req.body || {}).questionId || ""));
+  if (!q) throw new AppError("Question not found", 404);
+  await db.collection("quizReports").doc(`mock_${exam.courseId}_${q.id}_${req.uid}`).set({
+    source: "mock",
+    courseId: exam.courseId,
+    exam: exam.title,
+    questionId: q.id,
+    question: q.question,
+    uid: req.uid,
+    name: (req.user && (req.user.name || String(req.user.email || "").split("@")[0])) || "Student",
+    reason: String((req.body || {}).reason || "").trim().slice(0, 500),
+    status: "open",
+    createdAt: now(),
+  });
+  res.status(201).json({ status: "ok", message: "Thanks, our tutors will check this question", data: { questionId: q.id } });
 });
 
 /** DELETE /api/mock-exams/:courseId/attempt - discard a paused attempt and start over. */
@@ -279,6 +313,8 @@ exports.AdminSave = catchAsync(async (req, res) => {
       options,
       answer,
       explanation: String(q.explanation || "").trim(),
+      // The video that teaches it (a module id of this course), if staff picked one.
+      lessonId: q.lessonId ? String(q.lessonId).slice(0, 100) : null,
     };
   });
   const minutes = Math.max(1, Math.min(300, Math.round(Number(b.minutes) || clean.length * 1.5)));

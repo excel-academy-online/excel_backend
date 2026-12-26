@@ -5,7 +5,7 @@
 const assert = require("assert");
 const Module = require("module");
 
-const store = { mockExams: {}, mockAttempts: {}, enrollments: {} };
+const store = { mockExams: {}, mockAttempts: {}, enrollments: {}, quizReports: {} };
 
 const docRef = (col, id) => ({
   id,
@@ -61,7 +61,7 @@ async function test(name, fn) {
   store.mockExams.c1 = {
     courseId: "c1", title: "Tax mock", minutes: 10, level: "Skills", status: 1,
     questions: [
-      { id: "q1", question: "1+1?", options: ["1", "2", "3", "4"], answer: 1, explanation: "Two." },
+      { id: "q1", question: "1+1?", options: ["1", "2", "3", "4"], answer: 1, explanation: "Two.", lessonId: "m1" },
       { id: "q2", question: "2+2?", options: ["4", "5", "6", "7"], answer: 0, explanation: "Four." },
       { id: "q3", question: "3+3?", options: ["5", "6", "7", "8"], answer: 1, explanation: "Six." },
     ],
@@ -123,6 +123,26 @@ async function test(name, fn) {
   await test("the last result can be read back for review", async () => {
     const { r } = await run(m.LastResult, { uid: "u1", params: { courseId: "c1" } });
     assert.strictEqual(r.body.data.score, 33);
+  });
+
+  await test("the best score survives a worse retake; questions carry their video", async () => {
+    await run(m.Start, { uid: "u1", params: { courseId: "c1" } });
+    const { r } = await run(m.Submit, { uid: "u1", params: { courseId: "c1" }, body: { answers: {}, remainingSec: 1 } });
+    assert.strictEqual(r.body.data.score, 0);
+    assert.strictEqual(r.body.data.previousBest, 33);
+    assert.strictEqual(r.body.data.bestScore, 33);
+    assert.strictEqual(r.body.data.review.find((q) => q.id === "q1").lessonId, "m1");
+    store.mockAttempts.u1_c1.history = store.mockAttempts.u1_c1.history.slice(1);
+    const list = await run(m.ListMine, { uid: "u1" });
+    assert.strictEqual(list.r.body.data[0].bestScore, 33);
+  });
+
+  await test("a wrong question can be reported once per student", async () => {
+    const send = (uid, questionId) => run(m.Report, { uid, params: { courseId: "c1" }, body: { questionId, reason: "Wrong answer" } });
+    assert.ok(!(await send("u1", "q1")).err); await send("u1", "q1");
+    assert.strictEqual((await send("u1", "nope")).err.statusCode, 404);
+    assert.strictEqual((await send("u2", "q1")).err.statusCode, 403);
+    assert.strictEqual(Object.keys(store.quizReports).length, 1);
   });
 
   await test("a course without a mock exam says so", async () => {

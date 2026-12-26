@@ -15,6 +15,7 @@ router.get("/:courseId", requireAuth, m.GetOne);
 router.post("/:courseId/start", requireAuth, m.Start);
 router.post("/:courseId/save", requireAuth, m.Save);
 router.post("/:courseId/submit", requireAuth, m.Submit);
+router.post("/:courseId/report", requireAuth, m.Report);
 router.get("/:courseId/result", requireAuth, m.LastResult);
 router.delete("/:courseId/attempt", requireAuth, m.Discard);
 
