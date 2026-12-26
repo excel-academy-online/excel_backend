@@ -163,6 +163,15 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString("base64");
     assert.strictEqual((await g("ada")).unread, 0);
   });
 
+  await test("a message can be reported once; staff hear about it", async () => {
+    seed();
+    const { data } = await call(groups.PostMessage, { uid: "bola", params: { id: "g1" }, body: { text: "Buy my notes" } });
+    const report = (uid) => call(groups.ReportMessage, { uid, params: { id: "g1", messageId: data.id } });
+    assert(!(await report("ada")).error); await report("ada");
+    fails(await report("bola"), 400);
+    assert.strictEqual(Object.keys(box.store["notifications/boss/items"]).length, 1);
+  });
+
   const bad = results.filter((r) => !r).length;
   console.log(`\n${results.length - bad}/${results.length} checks passed.`);
   process.exit(bad ? 1 : 0);

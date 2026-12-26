@@ -22,6 +22,7 @@ const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
 const { readAttachment, saveAttachment } = require("../utils/chatMedia");
+const { alertStaff } = require("../utils/staffAlerts");
 
 const MAX_TEXT = 2000;
 const isPublished = (g) => ["publish", "published"].includes(String(g.status || "").toLowerCase());
@@ -303,6 +304,33 @@ exports.DeleteMessage = catchAsync(async (req, res) => {
   });
   if (!found) throw new AppError("Message not found", 404);
   res.status(200).json({ status: "ok", message: "Deleted", data: { id: req.params.messageId } });
+});
+
+/**
+ * POST /api/community/groups/:id/messages/:messageId/report { reason? }
+ * A student flags someone else's message; staff are alerted once per student.
+ */
+exports.ReportMessage = catchAsync(async (req, res) => {
+  const { ref, snap } = await loadGroup(req.params.id);
+  const g = snap.data();
+  const msg = liveMessages(g).find((m) => m.id === req.params.messageId);
+  if (!msg) throw new AppError("Message not found", 404);
+  if (msg.sender === req.uid) throw new AppError("This is your own message", 400);
+  const report = db.collection("messageReports").doc(`${msg.id}_${req.uid}`);
+  if (!(await report.get()).exists) {
+    const text = previewOf(msg);
+    await report.set({
+      groupId: ref.id, groupTitle: g.title || "", messageId: msg.id, text, sender: msg.sender,
+      reportedBy: req.uid, reason: String((req.body || {}).reason || "").trim().slice(0, 500), createdAt: new Date().toISOString(),
+    });
+    await alertStaff({
+      type: "activities",
+      title: `A message was reported in ${g.title || "a study group"}`,
+      body: text,
+      data: { screen: "community", groupId: ref.id, groupTitle: g.title || "", messageId: msg.id },
+    });
+  }
+  res.status(201).json({ status: "ok", message: "Thank you. Our team will look at it.", data: { id: msg.id } });
 });
 
 /* ------------------------------------------------------------ staff */
