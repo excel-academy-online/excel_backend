@@ -19,6 +19,8 @@
 const { db, admin } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
+const { readAttachment, saveAttachment } = require("../utils/chatMedia");
+const { alertStaff } = require("../utils/staffAlerts");
 
 const ADMIN_ROLES = ["admin", "superadmin"];
 const CONVERSATIONS = "conversations";
@@ -62,8 +64,26 @@ const shapeMessage = (doc) => {
     senderRole: d.senderRole,
     senderName: d.senderName || null,
     sentAt: toMillis(d.sentAt),
+    // { url, kind: "image" | "pdf", name, size } or null.
+    attachment: d.attachment || null,
+    // What the student was looking at when they asked.
+    context: d.context || null,
   };
 };
+
+/** { courseTitle, lesson, at (seconds), exam, question } - only known, short values. */
+function cleanContext(c) {
+  if (!c || typeof c !== "object") return null;
+  const out = {};
+  for (const k of ["courseId", "courseTitle", "lesson", "exam"]) {
+    const v = String(c[k] || "").trim().slice(0, 200);
+    if (v) out[k] = v;
+  }
+  for (const k of ["at", "question"]) {
+    if (Number.isFinite(Number(c[k])) && Number(c[k]) > 0) out[k] = Math.floor(Number(c[k]));
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 /* ------------------------------------------------------------------ */
 
@@ -154,18 +174,27 @@ module.exports.ListMessages = catchAsync(async (req, res) => {
   });
 });
 
-/** POST /api/chat/conversations/:studentUid/messages */
+/**
+ * POST /api/chat/conversations/:studentUid/messages
+ *   { body?, attachment? (base64), fileName?, context? }
+ */
 module.exports.SendMessage = catchAsync(async (req, res, next) => {
   const { studentUid } = req.params;
-  const { body } = req.body;
+  const { attachment } = req.body;
+  const body = req.body.body === undefined && attachment ? "" : req.body.body;
   assertCanAccess(req, studentUid);
 
-  if (typeof body !== "string" || !body.trim()) {
+  if (typeof body !== "string" || (!body.trim() && !attachment)) {
     return next(new AppError("Message body is required", 400));
   }
   if (body.length > MAX_BODY) {
     return next(new AppError(`Message must be under ${MAX_BODY} characters`, 400));
   }
+
+  const media = readAttachment(req.body);
+  const file = media ? await saveAttachment(req, media, { conversation: studentUid }) : null;
+  const context = cleanContext(req.body.context);
+  const preview = body.trim() || (file.kind === "pdf" ? "Sent a PDF" : "Sent a photo");
 
   const senderRole = isAdmin(req) ? "admin" : "student";
   const now = admin.firestore.FieldValue.serverTimestamp();
@@ -178,7 +207,13 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
     senderRole,
     senderName: req.user?.name || req.user?.email || null,
     sentAt: now,
+    ...(file ? { attachment: file } : {}),
+    ...(context ? { context } : {}),
   };
+
+  // Staff are alerted on the first unread message only, not on every line.
+  const before = senderRole === "student" ? await conversationRef.get() : null;
+  const alreadyWaiting = !!before && before.exists && (before.data().unreadForAdmin || 0) > 0;
 
   // One batch so a message can never exist without its conversation being
   // updated, which is what would strand it out of the inbox ordering.
@@ -192,7 +227,7 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
       ...(senderRole === "student"
         ? { studentName: req.user?.name || null, studentEmail: req.user?.email || null }
         : {}),
-      lastMessage: body.trim().slice(0, 200),
+      lastMessage: preview.slice(0, 200),
       lastMessageAt: now,
       lastSenderRole: senderRole,
       status: "open",
@@ -209,8 +244,15 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
     await require("./notification.controller").notify(studentUid, {
       type: "activities",
       title: "New message from Excel Academy",
-      body: body.trim().slice(0, 140),
+      body: preview.slice(0, 140),
       data: { screen: "chat" },
+    });
+  } else if (!alreadyWaiting) {
+    await alertStaff({
+      type: "activities",
+      title: `${message.senderName || "A student"} sent a question`,
+      body: preview.slice(0, 140),
+      data: { screen: "support", studentUid },
     });
   }
 

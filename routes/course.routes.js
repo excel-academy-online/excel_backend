@@ -81,7 +81,7 @@ router.get("/getEnrolledStudentsByCourseId", ...requireAdmin, getEnrolledStudent
 
 // Programmes as the app shows them, and editing a course's listing.
 const courseAdmin = require("../controllers/courseAdmin.controller");
-router.get("/programmes/public", courseAdmin.PublicProgrammes);
+router.get("/programmes/public", optionalAuth, courseAdmin.PublicProgrammes);
 router.get("/programmes", ...requireAdmin, courseAdmin.ListProgrammes);
 router.post("/programmes", ...requireAdmin, courseAdmin.AddProgramme);
 router.patch("/programmes/:code", ...requireAdmin, courseAdmin.EditProgramme);

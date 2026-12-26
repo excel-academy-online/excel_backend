@@ -55,6 +55,7 @@ process.env.iv = "0".repeat(32);
 
 // Mount table, mirroring index.js.
 const MOUNTS = [
+  ["/api/ai-tutor", "../routes/aiTutor.routes"],
   ["/api", "../routes/videos"],
   ["/api/auth", "../routes/user.routes"],
   ["/api/admin", "../routes/admin.routes"],

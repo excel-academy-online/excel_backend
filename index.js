@@ -122,6 +122,7 @@ app.use("/api/announcements", announcementRouter);
 app.use("/api/payment", paymentRouter);
 app.use("/api/certificates", certRouter);
 app.use("/api/chat", chatRouter);
+app.use("/api/ai-tutor", require("./routes/aiTutor.routes"));
 app.use("/api/quiz", quizRouter);
 app.use("/api/mock-exams", mockExamRouter);
 app.use("/api/videos", videosRouter);

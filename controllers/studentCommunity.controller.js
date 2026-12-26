@@ -21,14 +21,11 @@ const crypto = require("crypto");
 const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
+const { readAttachment, saveAttachment } = require("../utils/chatMedia");
 
 const MAX_TEXT = 2000;
-const MAX_MEDIA_BYTES = 700 * 1024;
 const isPublished = (g) => ["publish", "published"].includes(String(g.status || "").toLowerCase());
 const repliesOpen = (g) => g.allow_replies === true || g.allow_replies === "true";
-
-const baseUrl = (req) =>
-  (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
 
 const personOf = (u = {}) => ({
   name: u.name || u.username || (u.email || "").split("@")[0] || "Student",
@@ -84,10 +81,24 @@ const adminOf = (g, who) => {
   };
 };
 
-const shapeGroup = (d, uid, who = {}) => {
+/** When this student last opened each group: { groupId: ISO time }. */
+const readsRef = (uid) => db.collection("communityReads").doc(uid);
+const markSeen = (uid, groupId) =>
+  readsRef(uid).set({ [groupId]: new Date().toISOString() }, { merge: true }).catch(() => {});
+
+const previewOf = (m) =>
+  String(m.comment || "").slice(0, 120) || ((m.mediaTypes || [])[0] === "pdf" ? "Sent a PDF" : (m.media || []).length ? "Sent a photo" : "");
+
+/** Others' messages since the last visit. A group never opened counts nothing. */
+const unreadIn = (msgs, uid, seenAt) =>
+  seenAt ? msgs.filter((m) => m.sender !== uid && new Date(m.dateCreated) > new Date(seenAt)).length : 0;
+
+const shapeGroup = (d, uid, who = {}, reads = {}) => {
   const g = d.data();
   const msgs = liveMessages(g);
   const members = membersOf(g);
+  const last = msgs[msgs.length - 1];
+  const joined = members.includes(uid);
   return {
     id: d.id,
     title: g.title || "",
@@ -96,7 +107,9 @@ const shapeGroup = (d, uid, who = {}) => {
     thumbnail: g.thumbnail || null,
     messageCount: msgs.length,
     memberCount: members.length,
-    joined: members.includes(uid),
+    joined,
+    lastMessage: last ? { name: (who[last.sender] || {}).name || "Student", text: previewOf(last), mine: last.sender === uid } : null,
+    unread: joined ? unreadIn(msgs, uid, reads[d.id]) : 0,
     allowReplies: repliesOpen(g),
     removed: (g.removedStudent || []).includes(uid),
     lastActivity: msgs.length ? msgs[msgs.length - 1].dateCreated : g.dateUpdated || g.dateCreated || null,
@@ -116,7 +129,7 @@ exports.ListGroups = catchAsync(async (req, res) => {
   // list take seconds.
   const ids = [
     ...new Set(
-      groups.flatMap((d) => [...membersOf(d.data()).slice(-5), d.data().userId, (d.data().groupAdmin || {}).uid].filter(Boolean))
+      groups.flatMap((d) => [...membersOf(d.data()).slice(-5), d.data().userId, (liveMessages(d.data()).slice(-1)[0] || {}).sender, (d.data().groupAdmin || {}).uid].filter(Boolean))
     ),
   ];
   const docs = ids.length ? await db.getAll(...ids.map((id) => db.collection("users").doc(id))) : [];
@@ -125,7 +138,8 @@ exports.ListGroups = catchAsync(async (req, res) => {
       .filter((u) => u.exists)
       .map((u) => [u.id, { photo: u.data().dp || null, name: u.data().name || u.data().username || (u.data().email || "").split("@")[0] }])
   );
-  const data = groups.map((d) => shapeGroup(d, req.uid, who));
+  const seen = await readsRef(req.uid).get();
+  const data = groups.map((d) => shapeGroup(d, req.uid, who, seen.exists ? seen.data() : {}));
   res.status(200).json({ status: "ok", message: "Groups fetched", data });
 });
 
@@ -142,6 +156,7 @@ exports.ListMessages = catchAsync(async (req, res) => {
   const all = liveMessages(snap.data());
   const who = await people(all.map((m) => m.sender));
   const byId = Object.fromEntries(all.map((m) => [m.id, m]));
+  await markSeen(req.uid, snap.id);
   const messages = all.map((m) => {
     const author = who[m.sender] || {};
     const quoted = m.replyTo && (byId[m.replyTo.id] || m.replyTo);
@@ -155,6 +170,7 @@ exports.ListMessages = catchAsync(async (req, res) => {
       mine: m.sender === req.uid,
       media: (m.media || []).filter((x) => typeof x === "string"),
       mediaTypes: m.mediaTypes || [],
+      mediaNames: m.mediaNames || [],
       replyTo: quoted
         ? {
             id: m.replyTo.id,
@@ -178,6 +194,7 @@ exports.Join = catchAsync(async (req, res) => {
     const members = membersOf(g);
     if (!members.includes(req.uid)) tx.set(ref, { members: [...members, req.uid] }, { merge: true });
   });
+  await markSeen(req.uid, ref.id);
   res.status(200).json({ status: "ok", message: "Joined", data: { id: req.params.id } });
 });
 
@@ -191,14 +208,6 @@ exports.Leave = catchAsync(async (req, res) => {
   res.status(200).json({ status: "ok", message: "Left the group", data: { id: req.params.id } });
 });
 
-function sniff(buf) {
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
-  if (buf.toString("latin1", 0, 5) === "%PDF-") return "application/pdf";
-  return null;
-}
-
 /**
  * POST /api/community/groups/:id/messages { text?, replyTo?, attachment?, fileName? }
  * Post as yourself. `attachment` is base64 (image or PDF, up to 700 KB).
@@ -206,18 +215,9 @@ function sniff(buf) {
 exports.PostMessage = catchAsync(async (req, res) => {
   const body = req.body || {};
   const text = String(body.text || "").trim();
-  const raw = String(body.attachment || "").replace(/^data:[^,]+,/, "");
-  if (!text && !raw) throw new AppError("Write a message first", 400);
+  if (!text && !body.attachment) throw new AppError("Write a message first", 400);
   if (text.length > MAX_TEXT) throw new AppError(`Messages are limited to ${MAX_TEXT} characters`, 400);
-
-  let media = null;
-  if (raw) {
-    const buf = Buffer.from(raw, "base64");
-    if (buf.length > MAX_MEDIA_BYTES) throw new AppError("That file is too large - the limit is 700 KB", 413);
-    const type = sniff(buf);
-    if (!type) throw new AppError("You can share photos (JPEG, PNG, WebP) or PDF files", 400);
-    media = { buf, type, name: String(body.fileName || "").slice(0, 120) };
-  }
+  const media = readAttachment(body);
 
   const { ref, snap } = await loadGroup(req.params.id);
   const g = snap.data();
@@ -238,17 +238,10 @@ exports.PostMessage = catchAsync(async (req, res) => {
     if (quoted) msg.replyTo = { id: quoted.id, sender: quoted.sender, comment: String(quoted.comment || "").slice(0, 200) };
   }
   if (media) {
-    const mediaId = crypto.randomBytes(16).toString("hex");
-    await db.collection("communityMedia").doc(mediaId).set({
-      data: media.buf.toString("base64"),
-      type: media.type,
-      name: media.name,
-      groupId: ref.id,
-      sender: req.uid,
-      createdAt: new Date().toISOString(),
-    });
-    msg.media = [`${baseUrl(req)}/api/community/media/${mediaId}`];
-    msg.mediaTypes = [media.type === "application/pdf" ? "pdf" : "image"];
+    const saved = await saveAttachment(req, media, { groupId: ref.id });
+    msg.media = [saved.url];
+    msg.mediaTypes = [saved.kind];
+    msg.mediaNames = [saved.name];
   }
 
   await db.runTransaction(async (tx) => {
