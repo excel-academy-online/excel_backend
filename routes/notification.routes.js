@@ -5,6 +5,8 @@ const router = require("express").Router();
 // A student's own notifications and devices.
 router.get("/", requireAuth, n.ListNotifications);
 router.patch("/read", requireAuth, n.MarkAllRead);
+router.get("/settings", requireAuth, n.GetSettings);
+router.put("/settings", requireAuth, n.SetSettings);
 router.post("/token", requireAuth, n.RegisterToken);
 router.delete("/token", requireAuth, n.RemoveToken);
 

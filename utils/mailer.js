@@ -10,14 +10,15 @@ const AppError = require("./errors/AppError");
 
 const mailReady = () => !!(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
 
-async function sendMail({ to, subject, text }) {
+/** [key] stops the same email being sent twice (Resend remembers it for a day). */
+async function sendMail({ to, subject, text, html, key }) {
   if (!mailReady()) throw new AppError("Email is not set up on this server yet", 503);
   let res;
   try {
     res = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject, text }),
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
+      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject, text, ...(html ? { html } : {}) }),
       signal: AbortSignal.timeout(20000),
     });
   } catch (err) {

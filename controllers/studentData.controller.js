@@ -222,12 +222,15 @@ exports.Receipt = catchAsync(async (req, res) => {
   const o = snap.data();
   const isAdmin = ["admin", "superadmin"].includes(req.role);
   if (o.uid !== req.uid && !isAdmin) throw new AppError("Receipt not found", 404);
+  res.status(200).type("html").send(await receiptHtml(o));
+});
 
+async function receiptHtml(o) {
   const titles = await titlesFor(o.courseIds || []);
   const rows = (o.courseIds || [])
     .map((id) => "<tr><td>" + esc((titles[id] || {}).title) + "</td><td>" + esc((titles[id] || {}).category) + "</td></tr>")
     .join("");
-  const html =
+  return (
     '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     "<title>Receipt " + esc(o.reference) + "</title>" +
     "<style>body{font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}" +
@@ -238,11 +241,40 @@ exports.Receipt = catchAsync(async (req, res) => {
     "<br>Paid by: " + esc(o.email) + "<br>Paid via: Paystack" + (o.channel ? " (" + esc(o.channel) + ")" : "") + "</p>" +
     "<table><tr><th>Course</th><th>Category</th></tr>" + rows + "</table>" +
     '<p class="total">Total paid: ' + esc(naira(o.amount)) + "</p>" +
-    '<p class="muted">Thank you for learning with Excel Academy.</p></body></html>';
-  res.status(200).type("html").send(html);
-});
+    '<p class="muted">Thank you for learning with Excel Academy.</p></body></html>'
+  );
+}
+
+/** Emails the receipt after a payment. Best effort: the app has it either way. */
+exports.emailReceipt = async function emailReceipt(reference) {
+  const { mailReady, sendMail } = require("../utils/mailer");
+  if (!mailReady()) return false;
+  try {
+    const snap = await db.collection("orders").doc(reference).get();
+    const o = snap.exists ? snap.data() : null;
+    if (!o || !o.email) return false;
+    const titles = await titlesFor(o.courseIds || []);
+    await sendMail({
+      to: o.email,
+      subject: "Your Excel Academy receipt",
+      text:
+        `Thank you. We received ${naira(o.amount)}.\n\n` +
+        (o.courseIds || []).map((id) => `- ${(titles[id] || {}).title || "Course"}`).join("\n") +
+        `\n\nReference: ${o.reference}\nYour courses are open in the app under Learning.`,
+      html: await receiptHtml(o),
+      key: `receipt-${reference}`,
+    });
+    return true;
+  } catch (e) {
+    console.error("Receipt email failed for", reference, e.message);
+    return false;
+  }
+};
 
 /* ----------------------------------------------------- achievements */
+
+const certificateNo = (uid, courseId) =>
+  "EA-" + require("crypto").createHash("sha256").update(`${uid}:${courseId}`).digest("hex").slice(0, 10).toUpperCase();
 
 /** GET /api/students/achievements - finished courses and won quiz challenges. */
 exports.Achievements = catchAsync(async (req, res) => {
@@ -255,14 +287,18 @@ exports.Achievements = catchAsync(async (req, res) => {
   const courseDocs = enrolments.length
     ? await db.getAll(...enrolments.map((e) => db.collection("courses").doc(String(e.course_id))))
     : [];
-  const finishedIds = enrolments
-    .filter((e, i) => courseDocs[i].exists && courseProgress(courseDocs[i].data(), (e.progress || {}).completedModules).percentage === 100)
-    .map((e) => e.course_id);
+  const finished = enrolments.filter((e, i) => courseDocs[i].exists && courseProgress(courseDocs[i].data(), (e.progress || {}).completedModules).percentage === 100);
+  const finishedIds = finished.map((e) => e.course_id);
+  const finishedAt = Object.fromEntries(finished.map((e) => [e.course_id, (e.progress || {}).completedAt || null]));
   const titles = await titlesFor(finishedIds);
 
   const courses = finishedIds.map((id) => ({
     courseId: id,
     title: (titles[id] || {}).title || "a course",
+    category: (titles[id] || {}).category || "",
+    finishedAt: finishedAt[id],
+    // Printed on the certificate. The same student and course always give the same one.
+    certificateNo: certificateNo(req.uid, id),
     text: `Completed ${(titles[id] || {}).title || "a course"}. Congratulations on this achievement!`,
   }));
   const challenges = resultSnap.docs

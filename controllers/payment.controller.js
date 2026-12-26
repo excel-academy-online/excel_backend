@@ -203,6 +203,7 @@ async function fulfil(reference, paid) {
       : `${titles.length} courses are unlocked. Enjoy learning!`,
     data: { screen: "my_learning", reference },
   });
+  await require("./studentData.controller").emailReceipt(reference);
 
   return { payment: { ...payment, status: "success" }, alreadyDone: false };
 }

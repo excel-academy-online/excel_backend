@@ -182,6 +182,29 @@ module.exports.AddAnnouncementOld = catchAsync(async (req, res, next) => {
   }
 });
 
+/** The optional pop-up on the app's Home: shown once, with one button. */
+const popupFields = (b) => ({
+  popup: String(b.popup) === "true",
+  buttonLabel: String(b.buttonLabel || "").trim().slice(0, 30),
+  courseId: String(b.courseId || "").trim().slice(0, 100),
+});
+const POPUP_DAYS = 14;
+
+/** GET /api/announcements/popup - the newest published pop-up of the last two weeks, or null. */
+module.exports.GetPopup = catchAsync(async (req, res) => {
+  const snapshot = await getDocs(query(collection(firestore, "announcements"), where("status", "==", "Publish")));
+  const at = (a) => Date.parse(a.publishedAt || a.dateUpdated || a.date) || 0;
+  const a = snapshot.docs
+    .map((d) => d.data())
+    .filter((x) => x.popup === true && Date.now() - at(x) < POPUP_DAYS * 86400000)
+    .sort((x, y) => at(y) - at(x))[0];
+  res.status(200).json({
+    status: "ok",
+    message: a ? "Pop-up" : "Nothing to show",
+    data: a ? { id: a.id, title: a.title, body: a.description, image: a.image || null, buttonLabel: a.buttonLabel || "", courseId: a.courseId || "" } : null,
+  });
+});
+
 module.exports.AddAnnouncement = catchAsync(async (req, res, next) => {
   const { type, description = "", user_id, title } = req.body;
 
@@ -202,6 +225,7 @@ module.exports.AddAnnouncement = catchAsync(async (req, res, next) => {
     userId: user_id,
     status: "draft",
     id: userRef.id,
+    ...popupFields(req.body),
   };
 
   if (req.file) {
@@ -268,6 +292,7 @@ module.exports.EditAnnouncement = catchAsync(async (req, res, next) => {
     title,
     userId: uid,
     dateUpdated: new Date().toUTCString(),
+    ...(req.body.popup === undefined ? {} : popupFields(req.body)),
   };
 
   if (req.file) {
@@ -332,6 +357,7 @@ module.exports.PublishAnnouncement = catchAsync(async (req, res, next) => {
     status: "Publish",
     userId: user_id,
     dateUpdated: new Date().toUTCString(),
+    publishedAt: new Date().toISOString(),
   };
 
   await updateDoc(announcementRef, updateData).catch((error) => {

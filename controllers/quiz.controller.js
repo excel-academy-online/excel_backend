@@ -293,6 +293,7 @@ exports.SubmitResult = catchAsync(async (req, res) => {
       await d.ref.set({ opponentPoints: points, won: otherPoints > points, pending: false }, { merge: true });
       // They finished first and may have left the game screen.
       await require("./notification.controller").notify(other, {
+        kind: "challenges",
         type: "activities",
         title: otherPoints > points ? "You won your match!" : otherPoints === points ? "Your match was a draw" : "Match result is in",
         body: `${m.program}: you scored ${otherPoints}, ${name} scored ${points}.`,

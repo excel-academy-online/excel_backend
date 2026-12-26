@@ -57,6 +57,13 @@ router.get("/orders", requireAuth, sd.MyOrders);
 router.get("/orders/:reference/receipt", requireAuth, sd.Receipt);
 router.get("/achievements", requireAuth, sd.Achievements);
 
+// Kept with the account so a new phone has them too.
+const settings = require("../controllers/studentSettings.controller");
+router.get("/exam", requireAuth, settings.GetExam);
+router.put("/exam", requireAuth, settings.SetExam);
+router.get("/positions", requireAuth, settings.GetPosition);
+router.put("/positions", requireAuth, settings.SetPosition);
+
 // Student rosters and individual records are staff-only.
 router.get("/getStudents", ...requireAdmin, getStudents);
 router.get("/getAllStudents", ...requireAdmin, GetAllStudents);

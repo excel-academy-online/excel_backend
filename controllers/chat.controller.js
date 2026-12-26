@@ -242,6 +242,7 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
   // Tell the student when staff reply; they may not have the chat open.
   if (senderRole === "admin") {
     await require("./notification.controller").notify(studentUid, {
+      kind: "tutor",
       type: "activities",
       title: "New message from Excel Academy",
       body: preview.slice(0, 140),

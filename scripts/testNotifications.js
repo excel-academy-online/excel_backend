@@ -171,7 +171,7 @@ const DAY = 86400000;
     store.broadcasts.old = { title: "Before u2 joined", body: "", type: "news", createdAt: ago(5 * DAY) };
     await new Promise((r) => setTimeout(r, 5));
     await notif.broadcast({ title: "Exam timetable out", body: "Check the app" });
-    assert.strictEqual(sent.topic.at(-1).topic, "all");
+    assert.deepStrictEqual(sent.topic.map((t) => t.topic).sort(), ["all", "all_quiet", "all_sound", "all_vibrate"], "one topic per sound choice; a phone joins one");
     const l1 = ok(await call(notif.ListNotifications, { uid: "u1" }));
     assert.strictEqual(l1.body.data.items[0].title, "Exam timetable out");
     assert(l1.body.data.items.some((n) => n.title === "Before u2 joined"));
@@ -209,6 +209,35 @@ const DAY = 86400000;
     const items = Object.values(store["notifications/u1/items"]);
     assert.strictEqual(items.length, before + 1);
     assert(items.some((n) => n.title === "New message from Excel Academy" && n.body === "Sure, what's up?"));
+  });
+
+  await test("alert switches: all on at first, saved one at a time, bad input refused", async () => {
+    assert(Object.values(ok(await call(notif.GetSettings, { uid: "u9" })).body.data).every((v) => v === true));
+    const s = ok(await call(notif.SetSettings, { uid: "u9", body: { groups: false, junk: false } })).body.data;
+    assert.strictEqual(s.groups, false);
+    assert.strictEqual(s.tutor, true);
+    assert(!("junk" in s));
+    fails(await call(notif.SetSettings, { uid: "u9", body: { groups: "no" } }), 400);
+  });
+
+  await test("a switched-off kind stays in the list but is not pushed; payments always are", async () => {
+    ok(await call(notif.RegisterToken, { uid: "u9", body: { token: "t9".padEnd(40, "x") } }));
+    const before = sent.multicast.length;
+    await notif.notify("u9", { title: "Group", body: "hi", type: "activities", kind: "groups" });
+    assert.strictEqual(sent.multicast.length, before);
+    assert(Object.values(store["notifications/u9/items"]).some((n) => n.title === "Group"));
+    await notif.notify("u9", { title: "Payment confirmed", body: "ok", type: "account" });
+    assert.strictEqual(sent.multicast.length, before + 1);
+  });
+
+  await test("sound and vibrate pick the phone's channel", async () => {
+    ok(await call(notif.SetSettings, { uid: "u9", body: { sound: false, vibrate: false } }));
+    await notif.notify("u9", { title: "Quiet", body: "ok", type: "account" });
+    assert.strictEqual(sent.multicast.at(-1).android.notification.channelId, "alerts_quiet");
+    assert(!sent.multicast.at(-1).apns, "no sound on iPhone either");
+    ok(await call(notif.SetSettings, { uid: "u9", body: { sound: true, vibrate: true } }));
+    await notif.notify("u9", { title: "Loud", body: "ok", type: "account" });
+    assert.strictEqual(sent.multicast.at(-1).android.notification.channelId, "high_importance_channel");
   });
 
   const passed = results.filter(Boolean).length;

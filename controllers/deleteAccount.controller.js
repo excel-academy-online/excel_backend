@@ -16,10 +16,12 @@ async function deleteWhere(collection, field, uid) {
   await Promise.all(snap.docs.map((d) => d.ref.delete()));
 }
 
-async function deleteDocWithItems(collection, uid) {
+async function deleteDocWith(collection, uid, parts) {
   const ref = db.collection(collection).doc(uid);
-  const items = await ref.collection("items").get();
-  await Promise.all(items.docs.map((d) => d.ref.delete()));
+  for (const part of parts) {
+    const docs = await ref.collection(part).get();
+    await Promise.all(docs.docs.map((d) => d.ref.delete()));
+  }
   await ref.delete();
 }
 
@@ -27,11 +29,15 @@ async function deleteDocWithItems(collection, uid) {
 const deleteStudentData = (uid) =>
   Promise.allSettled([
     db.collection("users").doc(uid).delete(),
-    db.collection("studentProfiles").doc(uid).delete(),
+    deleteDocWith("studentProfiles", uid, ["notes", "positions"]),
     db.collection("avatars").doc(uid).delete(),
     db.collection("cartBonus").doc(uid).delete(),
     db.collection("emailCodes").doc(uid).delete(),
-    deleteDocWithItems("notifications", uid),
+    deleteDocWith("notifications", uid, ["items"]),
+    db.collection("aiChats").doc(uid).delete(),
+    db.collection("quizTotals").doc(uid).delete(),
+    deleteWhere("quizResults", "uid", uid),
+    deleteWhere("mockAttempts", "uid", uid),
     deleteWhere("enrollments", "student_id", uid),
   ]);
 

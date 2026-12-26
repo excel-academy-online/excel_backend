@@ -193,6 +193,11 @@ function seed() {
     const a = ok(await call(sd.Achievements, { uid: "u1" }));
     assert.strictEqual(a.body.data.courses.length, 1);
     assert.match(a.body.data.courses[0].text, /Completed Audit/);
+    const c = a.body.data.courses[0];
+    assert(Date.parse(c.finishedAt), "the certificate needs a date");
+    assert.match(c.certificateNo, /^EA-[0-9A-F]{10}$/);
+    const again = ok(await call(sd.Achievements, { uid: "u1" }));
+    assert.strictEqual(again.body.data.courses[0].certificateNo, c.certificateNo);
   });
 
   await test("progress rounds down, but any progress shows at least 1%", () => {
@@ -255,6 +260,42 @@ function seed() {
     fails(await call(sd.Receipt, { uid: "u2", params: { reference: "r1" } }), 404);
     ok(await call(sd.Receipt, { uid: "staff", role: "admin", params: { reference: "r1" } }));
     store.courses.c1.title = "Audit";
+  });
+
+  await test("a paid order's receipt is emailed; a mail problem never throws", async () => {
+    assert.strictEqual(await sd.emailReceipt("r1"), false, "nothing is sent while email is not set up");
+    process.env.RESEND_API_KEY = "test"; process.env.MAIL_FROM = "Excel <a@b.c>";
+    const real = global.fetch; const mails = [];
+    global.fetch = async (u, o) => { mails.push(o); return { ok: true }; };
+    store.orders.r1.email = store.orders.r1.email || "ada@x.com";
+    assert.strictEqual(await sd.emailReceipt("r1"), true);
+    assert.match(JSON.parse(mails[0].body).html, /Payment receipt/);
+    assert.strictEqual(mails[0].headers["Idempotency-Key"], "receipt-r1");
+    global.fetch = async () => { throw new Error("down"); };
+    assert.strictEqual(await sd.emailReceipt("r1"), false);
+    global.fetch = real; delete process.env.RESEND_API_KEY; delete process.env.MAIL_FROM;
+  });
+
+  /* kept with the account */
+  await test("the exam date is saved, replaced and cleared", async () => {
+    const set = ctl("studentSettings.controller.js");
+    assert.strictEqual(ok(await call(set.GetExam, { uid: "u7" })).body.data, null);
+    ok(await call(set.SetExam, { uid: "u7", body: { program: "ICAN", name: "Audit", courseId: "c1", date: "2027-05-18" } }));
+    assert.strictEqual(ok(await call(set.GetExam, { uid: "u7" })).body.data.date, "2027-05-18");
+    fails(await call(set.SetExam, { uid: "u7", body: { program: "ICAN", date: "soon" } }), 400);
+    fails(await call(set.SetExam, { uid: "u7", body: { date: "2027-05-18" } }), 400);
+    ok(await call(set.SetExam, { uid: "u7", body: { date: null } }));
+    assert.strictEqual(ok(await call(set.GetExam, { uid: "u7" })).body.data, null);
+  });
+  await test("video positions are private and only for owned courses", async () => {
+    const set = ctl("studentSettings.controller.js");
+    ok(await call(set.SetPosition, { uid: "u1", body: { courseId: "c1", moduleId: "m1", positionMs: 466000.4 } }));
+    const p = ok(await call(set.GetPosition, { uid: "u1", query: { courseId: "c1" } })).body.data;
+    assert.strictEqual(p.positionMs, 466000);
+    assert.strictEqual(p.moduleId, "m1");
+    assert.strictEqual(ok(await call(set.GetPosition, { uid: "u2", query: { courseId: "c1" } })).body.data, null);
+    fails(await call(set.SetPosition, { uid: "u2", body: { courseId: "c1", moduleId: "m1", positionMs: 5 } }), 403);
+    fails(await call(set.SetPosition, { uid: "u1", body: { courseId: "a/b", moduleId: "m1", positionMs: 5 } }), 400);
   });
 
   /* home sections */

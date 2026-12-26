@@ -9,6 +9,12 @@
  *   broadcasts/{id}                 { title, body, type, data, createdAt }   (everyone)
  *   studentProfiles/{uid}           { fcmTokens: [..], notificationsSeenAt }
  *
+ *                                   + alerts { tutor, groups, challenges, news, sound, vibrate }
+ *
+ * `kind` (tutor, groups, challenges) lets a student switch off pushes of that
+ * sort. The notification still shows in the app's list. Payments and account
+ * notices have no kind, so they always reach the phone.
+ *
  * type is what the app's tabs filter on: "activities", "account" or "news".
  *
  * Other controllers call `notify(uid, …)` and `broadcast(…)`. Both are
@@ -20,6 +26,27 @@ const AppError = require("../utils/errors/AppError");
 
 const TYPES = ["activities", "account", "news"];
 const TOPIC_ALL = "all";
+const ALERTS = ["tutor", "groups", "challenges", "news", "sound", "vibrate"];
+/** Everything is on until the student switches it off. */
+const alertsOf = (data) => Object.fromEntries(ALERTS.map((k) => [k, ((data && data.alerts) || {})[k] !== false]));
+
+/**
+ * Android fixes sound and vibration per channel, so the app has four. Phones
+ * with an older app only have the first, and Android then falls back to it.
+ */
+const channelFor = ({ sound, vibrate }) =>
+  sound && vibrate ? "high_importance_channel" : sound ? "alerts_sound" : vibrate ? "alerts_vibrate" : "alerts_quiet";
+/** Broadcast topics, one per channel. The app joins one, or none with news off. */
+const TOPICS = [
+  { topic: TOPIC_ALL, sound: true, vibrate: true },
+  { topic: "all_sound", sound: true, vibrate: false },
+  { topic: "all_vibrate", sound: false, vibrate: true },
+  { topic: "all_quiet", sound: false, vibrate: false },
+];
+const platform = (alerts) => ({
+  android: { priority: "high", notification: { channelId: channelFor(alerts) } },
+  ...(alerts.sound ? { apns: { payload: { aps: { sound: "default" } } } } : {}),
+});
 const LIST_LIMIT = 50;
 const MAX_TOKENS = 10;
 
@@ -39,15 +66,16 @@ let messagingOverride = null;
 const messaging = () => messagingOverride || admin.messaging();
 
 /** Sends a push to [uid]'s devices and forgets tokens that no longer work. */
-async function pushToUser(uid, n) {
+async function pushToUser(uid, n, kind) {
   const snap = await profile(uid).get();
   const tokens = (snap.exists && snap.data().fcmTokens) || [];
-  if (!tokens.length) return 0;
+  const alerts = alertsOf(snap.exists ? snap.data() : null);
+  if (!tokens.length || (kind && alerts[kind] === false)) return 0;
   const res = await messaging().sendEachForMulticast({
     tokens,
     notification: { title: n.title, body: n.body },
     data: { ...n.data, type: n.type },
-    android: { priority: "high", notification: { channelId: "high_importance_channel" } },
+    ...platform(alerts),
   });
   const dead = res.responses
     .map((r, i) => (!r.success && /registration-token-not-registered|invalid-registration-token|invalid-argument/.test((r.error && r.error.code) || "") ? tokens[i] : null))
@@ -64,7 +92,7 @@ async function notify(uid, n) {
   const item = { ...clean(n), read: false, createdAt: now() };
   try {
     const ref = await itemsOf(uid).add(item);
-    await pushToUser(uid, item).catch((e) => console.error("Push failed for", uid, e.message));
+    await pushToUser(uid, item, n.kind).catch((e) => console.error("Push failed for", uid, e.message));
     return ref.id;
   } catch (err) {
     console.error("Notification failed for", uid, err.message);
@@ -77,9 +105,10 @@ async function broadcast(n) {
   const item = { ...clean({ type: "news", ...n }), createdAt: now() };
   try {
     const ref = await db.collection("broadcasts").add(item);
-    await messaging()
-      .send({ topic: TOPIC_ALL, notification: { title: item.title, body: item.body }, data: { ...item.data, type: item.type } })
-      .catch((e) => console.error("Broadcast push failed:", e.message));
+    await Promise.all(TOPICS.map((t) =>
+      messaging()
+        .send({ topic: t.topic, notification: { title: item.title, body: item.body }, data: { ...item.data, type: item.type }, ...platform(t) })
+        .catch((e) => console.error("Broadcast push failed:", e.message))));
     return ref.id;
   } catch (err) {
     console.error("Broadcast failed:", err.message);
@@ -105,6 +134,22 @@ exports.RegisterToken = catchAsync(async (req, res) => {
     tx.set(ref, { fcmTokens: [...tokens, token].slice(-MAX_TOKENS) }, { merge: true });
   });
   res.status(200).json({ status: "ok", message: "Device registered", data: {} });
+});
+
+/** GET /api/notifications/settings - what may alert this student's phone. */
+exports.GetSettings = catchAsync(async (req, res) => {
+  const snap = await profile(req.uid).get();
+  res.status(200).json({ status: "ok", message: "Settings fetched", data: alertsOf(snap.exists ? snap.data() : null) });
+});
+
+/** PUT /api/notifications/settings { tutor?: bool, ... } - only what changed. */
+exports.SetSettings = catchAsync(async (req, res) => {
+  const b = req.body || {};
+  const alerts = Object.fromEntries(ALERTS.filter((k) => typeof b[k] === "boolean").map((k) => [k, b[k]]));
+  if (!Object.keys(alerts).length) throw new AppError("Nothing to change", 400);
+  await profile(req.uid).set({ alerts }, { merge: true });
+  const snap = await profile(req.uid).get();
+  res.status(200).json({ status: "ok", message: "Settings saved", data: alertsOf(snap.data()) });
 });
 
 /** DELETE /api/notifications/token { token } - on sign-out. */

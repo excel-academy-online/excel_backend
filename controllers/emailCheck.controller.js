@@ -45,6 +45,13 @@ async function emailVerified(req) {
 
 const Status = catchAsync(async (req, res) => {
   const account = await auth.getUser(req.uid);
+  // A new email only counts once Firebase has confirmed it, so the profile is
+  // brought into line here, the next time the app opens.
+  if (account.emailVerified && account.email) {
+    const ref = db.collection("users").doc(req.uid);
+    const user = await ref.get();
+    if (user.exists && clean(user.data().email) !== clean(account.email)) await ref.set({ email: account.email }, { merge: true });
+  }
   res.status(200).json({
     status: "ok",
     message: "Email status",

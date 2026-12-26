@@ -172,6 +172,7 @@ exports.Send = catchAsync(async (req, res) => {
   const to = t.iAmAdmin ? t.studentUid : t.adminUid;
   require("./notification.controller")
     .notify(to, {
+      ...(t.iAmAdmin ? { kind: "tutor" } : {}),
       type: "activities",
       title: t.iAmAdmin ? `${me.name} replied to you` : `New message from ${me.name}${groupTitle ? ` (${groupTitle})` : ""}`,
       body: body.length > 140 ? body.slice(0, 137) + "..." : body,

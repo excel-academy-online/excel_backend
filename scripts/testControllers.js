@@ -23,6 +23,7 @@ function test(name, fn) {
 
 const firestoreDocs = new Map();     // path -> data
 const updates = [];
+let queryResult = [];                // what the next getDocs returns
 let customClaims = { role: "admin" };
 
 function docRef(p) {
@@ -38,7 +39,7 @@ const clientFirestore = {
   collection: (_db, name) => ({ _name: name }),
   doc: (a, b, c) => docRef(typeof b === "string" && c ? `${b}/${c}` : `${a?._name || "col"}/${b}`),
   getDoc: async (ref) => ({ exists: () => firestoreDocs.has(ref._p), data: () => firestoreDocs.get(ref._p) }),
-  getDocs: async () => ({ empty: true, docs: [] }),
+  getDocs: async () => ({ empty: !queryResult.length, docs: queryResult.map((d) => ({ data: () => d })) }),
   setDoc: async () => {},
   addDoc: async () => ({ id: "new" }),
   updateDoc: async (ref, payload) => { updates.push({ path: ref._p, payload }); },
@@ -99,6 +100,21 @@ const run = (fn, req) =>
 (async () => {
   const gam = require(path.join(__dirname, "..", "controllers", "gamification.controller.js"));
   const usr = require(path.join(__dirname, "..", "controllers", "user.controller.js"));
+
+  await test("the app's pop-up is the newest recent one; old, plain or no announcements give null", async () => {
+    const ann = require(path.join(__dirname, "..", "controllers", "announcement.controller.js"));
+    const days = (n) => new Date(Date.now() - n * 86400000).toISOString();
+    assert.strictEqual((await run(ann.GetPopup, {})).r.body.data, null);
+    queryResult = [
+      { id: "plain", title: "No pop-up", publishedAt: days(0) },
+      { id: "old", popup: true, title: "Old", publishedAt: days(20) },
+      { id: "first", popup: true, title: "First", publishedAt: days(3) },
+      { id: "new", popup: true, title: "New", description: "Text", buttonLabel: "See course", courseId: "c1", publishedAt: days(1) },
+    ];
+    const { r } = await run(ann.GetPopup, {});
+    queryResult = [];
+    assert.deepStrictEqual(r.body.data, { id: "new", title: "New", body: "Text", image: null, buttonLabel: "See course", courseId: "c1" });
+  });
 
   // BUG: JSON.parse() ran on an already-parsed array, so every valid JSON
   // request was rejected before any work happened.

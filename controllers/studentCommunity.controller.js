@@ -268,6 +268,7 @@ exports.PostMessage = catchAsync(async (req, res) => {
     const preview = text || (media ? (media.type === "application/pdf" ? "sent a PDF" : "sent a photo") : "");
     require("./notification.controller")
       .notify(msg.replyTo.sender, {
+        kind: "groups",
         type: "activities",
         title: `${name} replied to you in ${g.title || "your study group"}`,
         body: preview.length > 120 ? preview.slice(0, 117) + "..." : preview,

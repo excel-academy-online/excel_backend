@@ -5,6 +5,7 @@ const {
   DeleteAnnouncement,
   EditAnnouncement,
   PublishAnnouncement,
+  GetPopup,
 } = require("../controllers/announcement.controller");
 const { requireAuth, requireAdmin } = require("../middleware/auth");
 
@@ -16,6 +17,7 @@ router.post("/editAnnouncement", ...requireAdmin, upload.single("image"), EditAn
 router.post("/publishAnnouncement", ...requireAdmin, PublishAnnouncement);
 router.delete("/announcements", ...requireAdmin, DeleteAnnouncement);
 
+router.get("/popup", requireAuth, GetPopup);
 router.get("/getAnnouncements", requireAuth, GetAnnouncements);
 
 router.delete("/announcements", ...requireAdmin, require("../controllers/adminTools.controller").DeleteAnnouncement);
