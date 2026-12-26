@@ -23,6 +23,8 @@ const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
 const { readAttachment, saveAttachment } = require("../utils/chatMedia");
 const { alertStaff } = require("../utils/staffAlerts");
+const { ADMIN_ROLES } = require("../middleware/auth");
+const isStaff = (req) => ADMIN_ROLES.includes(req.role);
 
 const MAX_TEXT = 2000;
 const isPublished = (g) => ["publish", "published"].includes(String(g.status || "").toLowerCase());
@@ -153,7 +155,7 @@ async function loadGroup(id, { any = false } = {}) {
 
 /** GET /api/community/groups/:id/messages - oldest first, with author names. */
 exports.ListMessages = catchAsync(async (req, res) => {
-  const { snap } = await loadGroup(req.params.id);
+  const { snap } = await loadGroup(req.params.id, { any: isStaff(req) });
   const all = liveMessages(snap.data());
   const who = await people(all.map((m) => m.sender));
   const byId = Object.fromEntries(all.map((m) => [m.id, m]));
@@ -292,18 +294,20 @@ exports.GetMedia = catchAsync(async (req, res, next) => {
   res.send(Buffer.from(m.data, "base64"));
 });
 
-/** DELETE /api/community/groups/:id/messages/:messageId - your own message. */
+/** DELETE /api/community/groups/:id/messages/:messageId - your own message; staff may delete any. */
 exports.DeleteMessage = catchAsync(async (req, res) => {
-  const { ref } = await loadGroup(req.params.id);
+  const { ref } = await loadGroup(req.params.id, { any: isStaff(req) });
   let found = false;
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(ref);
     const msgs = fresh.data().msg || [];
-    const next = msgs.filter((m) => !(m.id === req.params.messageId && m.sender === req.uid));
+    const next = msgs.filter((m) => !(m.id === req.params.messageId && (m.sender === req.uid || isStaff(req))));
     found = next.length !== msgs.length;
     if (found) tx.set(ref, { msg: next }, { merge: true });
   });
   if (!found) throw new AppError("Message not found", 404);
+  // Nothing is left for staff to decide once the message is gone.
+  await clearReports(req.params.messageId);
   res.status(200).json({ status: "ok", message: "Deleted", data: { id: req.params.messageId } });
 });
 
@@ -335,6 +339,50 @@ exports.ReportMessage = catchAsync(async (req, res) => {
 });
 
 /* ------------------------------------------------------------ staff */
+
+async function clearReports(messageId) {
+  const snap = await db.collection("messageReports").where("messageId", "==", String(messageId)).get();
+  await Promise.all(snap.docs.map((d) => d.ref.delete()));
+}
+
+/** GET /api/community/reports - staff: reported messages still in a group, one row each, newest first. */
+exports.ListReports = catchAsync(async (req, res) => {
+  const snap = await db.collection("messageReports").get();
+  const rows = {};
+  for (const r of snap.docs.map((d) => d.data())) {
+    const row = (rows[r.messageId] = rows[r.messageId] || {
+      id: r.messageId, groupId: r.groupId, groupTitle: r.groupTitle || "", text: r.text || "", sender: r.sender, reports: [], lastAt: "",
+    });
+    row.reports.push({ by: r.reportedBy, reason: r.reason || "", at: r.createdAt });
+    if (r.createdAt > row.lastAt) row.lastAt = r.createdAt;
+  }
+  const list = Object.values(rows).sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
+  const groupIds = [...new Set(list.map((r) => r.groupId))];
+  const groups = groupIds.length ? await db.getAll(...groupIds.map((id) => db.collection("communities").doc(id))) : [];
+  const live = {};
+  groups.filter((g) => g.exists).forEach((g) => liveMessages(g.data()).forEach((m) => (live[m.id] = m)));
+  const open = list.filter((r) => live[r.id]);
+  const who = await people([...new Set(open.flatMap((r) => [r.sender, ...r.reports.map((x) => x.by)]))]);
+  const name = (uid) => (who[uid] || {}).name || "Student";
+  res.status(200).json({
+    status: "ok",
+    message: "Reported messages",
+    data: open.map((r) => ({
+      ...r,
+      senderName: name(r.sender),
+      senderEmail: (who[r.sender] || {}).email || "",
+      media: (live[r.id].media || []).filter((x) => typeof x === "string"),
+      mediaTypes: live[r.id].mediaTypes || [],
+      reports: r.reports.map((x) => ({ ...x, name: name(x.by) })),
+    })),
+  });
+});
+
+/** DELETE /api/community/reports/:messageId - staff: the message is fine, keep it. */
+exports.DismissReport = catchAsync(async (req, res) => {
+  await clearReports(req.params.messageId);
+  res.status(200).json({ status: "ok", message: "Report closed", data: { id: req.params.messageId } });
+});
 
 /** GET /api/community/groups/:id/members - staff: members and banned students. */
 exports.ListMembers = catchAsync(async (req, res) => {

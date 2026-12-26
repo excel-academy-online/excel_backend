@@ -172,6 +172,26 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString("base64");
     assert.strictEqual(Object.keys(box.store["notifications/boss/items"]).length, 1);
   });
 
+  await test("staff see reported messages, keep one or delete it", async () => {
+    seed();
+    const post = async (text) => (await call(groups.PostMessage, { uid: "bola", params: { id: "g1" }, body: { text } })).data.id;
+    const [a, b] = [await post("Buy my notes"), await post("Call me")];
+    for (const id of [a, b]) await call(groups.ReportMessage, { params: { id: "g1", messageId: id }, body: { reason: "Spam" } });
+    const list = async () => { const r = await call(groups.ListReports, { uid: "boss", role: "admin" }); if (r.error) throw r.error; return r.data; };
+    const rows = await list();
+    assert.strictEqual(rows.length, 2);
+    assert.strictEqual(rows[0].senderName, "Bola");
+    assert.strictEqual(rows[0].reports[0].reason, "Spam");
+    await call(groups.DismissReport, { uid: "boss", role: "admin", params: { messageId: a } });
+    assert.deepStrictEqual((await list()).map((r) => r.id), [b]);
+    fails(await call(groups.DeleteMessage, { uid: "ada", params: { id: "g1", messageId: b } }), 404);
+    const gone = await call(groups.DeleteMessage, { uid: "boss", role: "admin", params: { id: "g1", messageId: b } });
+    assert(!gone.error, gone.error && gone.error.message);
+    assert.strictEqual((await list()).length, 0);
+    assert.strictEqual(box.store.communities.g1.msg.length, 1);
+    assert.deepStrictEqual(Object.keys(box.store.messageReports || {}), []);
+  });
+
   const bad = results.filter((r) => !r).length;
   console.log(`\n${results.length - bad}/${results.length} checks passed.`);
   process.exit(bad ? 1 : 0);

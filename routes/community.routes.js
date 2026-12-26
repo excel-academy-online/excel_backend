@@ -46,6 +46,9 @@ router.post("/groups/:id/messages/:messageId/report", requireAuth, sc.ReportMess
 router.get("/groups/:id/members/public", requireAuth, sc.StudentMembers);
 // Attachments load in <img>/Image.network, which send no token; ids are random.
 router.get("/media/:id", sc.GetMedia);
+// Staff: messages students reported.
+router.get("/reports", ...requireAdmin, sc.ListReports);
+router.delete("/reports/:messageId", ...requireAdmin, sc.DismissReport);
 // Staff: members, remove / ban / unban.
 router.get("/groups/:id/members", ...requireAdmin, sc.ListMembers);
 router.get("/groups/:id/details", ...requireAdmin, sc.GetDetails);
