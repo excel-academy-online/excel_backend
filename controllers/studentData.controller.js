@@ -13,6 +13,7 @@
 const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
+const { programmeOf } = require("../utils/programmes");
 
 const PROFILES = "studentProfiles";
 const MAX_NOTE = 5000;
@@ -187,7 +188,7 @@ async function titlesFor(courseIds) {
   const out = {};
   docs.forEach((d) => {
     const c = d.exists ? d.data() : {};
-    out[d.id] = { id: d.id, title: c.title || "Course", category: c.level || c.category || c.programName || "Course" };
+    out[d.id] = { id: d.id, title: c.title || "Course", program: programmeOf(c), category: c.level || c.category || c.programName || "Course" };
   });
   return out;
 }
@@ -205,7 +206,7 @@ exports.MyOrders = catchAsync(async (req, res) => {
       paidAt: o.paidAt,
       channel: o.channel || null,
       vendor: "Paystack",
-      courses: (o.courseIds || []).map((id) => titles[id] || { id, title: "Course", category: "Course" }),
+      courses: (o.courseIds || []).map((id) => titles[id] || { id, title: "Course", program: "", category: "Course" }),
       receiptPath: `/students/orders/${encodeURIComponent(o.reference)}/receipt`,
     }))
     .sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)));
@@ -295,6 +296,7 @@ exports.Achievements = catchAsync(async (req, res) => {
   const courses = finishedIds.map((id) => ({
     courseId: id,
     title: (titles[id] || {}).title || "a course",
+    program: (titles[id] || {}).program || "",
     category: (titles[id] || {}).category || "",
     finishedAt: finishedAt[id],
     // Printed on the certificate. The same student and course always give the same one.
