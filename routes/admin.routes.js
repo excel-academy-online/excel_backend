@@ -19,7 +19,7 @@ router.post("/register", ...requireAdmin, upload.single("picture"), AdminRegiste
 
 router.post("/login", StrictLimiter, AdminLogin);
 
-router.post("/resetpassword", StrictLimiter, requireAuth, AdminChangePassword);
+router.post("/resetpassword", requireAuth, StrictLimiter, AdminChangePassword);
 // Takes any user_id from the body, so staff only (the dashboard is the only caller).
 router.post("/updateProfile", ...requireAdmin, EditProfile);
 router.patch("/logout", requireAuth, AdminLogOut);
