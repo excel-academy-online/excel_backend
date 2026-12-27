@@ -153,6 +153,10 @@ server {
         root /;
         try_files $ROOT/uploads/\$file =404;
         limit_except GET { deny all; }
+        # The browser version of the app reads pictures from here.
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
         sendfile on;
         tcp_nopush on;
     }
