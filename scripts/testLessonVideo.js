@@ -28,6 +28,15 @@ const ok = (name, pass) => { console.log(`${pass ? "  ok  " : " FAIL "} ${name}`
   ok("it counts towards progress", courseProgress(course, []).total === 1);
   const old = { id: "c2", lesson: [{ id: "s", content: [{ id: "v", medias: [{ type: "video", image: url, thumbnail: url }] }, { id: "p", medias: [{ type: "pdf", image: "x.pdf" }] }] }] };
   ok("a video saved before the fix plays too", play(old, true).firebase_id === url && courseProgress(old, ["v"]).percentage === 100);
+
+  // A lesson that never had its video (21 came like this from the old website).
+  course.lesson[0].content.push({ id: "wp-1", title: "Interest Rate Risk", medias: [] });
+  const attach = (id) => new Promise((done) => uploadSessionContent(
+    { query: {}, params: {}, body: { user_id: "a", course_id: "c1", session_id: "s1", content_id: id, medias: JSON.stringify([{ url, type: "video" }]) } },
+    { status(n) { this.c = n; return this; }, json() { done(this.c); } }, (e) => done(e.statusCode)));
+  ok("its owner is told nothing is playable", (({ firebase_id, hasVideo, subscriptionRequired }) => !firebase_id && !hasVideo && !subscriptionRequired)(legacyCourse(course, { owned: true }).lessons[0].modules[1]));
+  ok("a video can be added to it", (await attach("wp-1")) === 200 && course.lesson[0].content.length === 2 && legacyCourse(course, { owned: true }).lessons[0].modules[1].firebase_id === url);
+  ok("not twice, and not to a lesson that isn't there", (await attach("wp-1")) === 409 && (await attach("nope")) === 404);
   if (fails) process.exit(1);
   process.exit(0);
 })();

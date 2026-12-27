@@ -35,6 +35,7 @@ const decryptVideo = require("../utils/decryptVideo");
 // DATA_SOURCE. See repositories/courseRepository.js.
 const courseRepo = require("../repositories/courseRepository");
 const { legacyCourse } = require("../utils/legacyCourseShape");
+const { lessonVideo } = require("../utils/lessonMedia");
 const { ownsCourse, ownedCourseIds } = require("../utils/ownership");
 // const fs = require("fs");
 // const getVideoDurationInSeconds = require("get-video-duration");
@@ -848,13 +849,14 @@ module.exports.uploadSessionContentSingle = catchAsync(
 );
 
 module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
-  let { user_id, course_id, session_id, content_title } = req.body;
+  // With content_id the files go into that lesson; without it they make a new one.
+  let { user_id, course_id, session_id, content_title, content_id } = req.body;
 
   if (!user_id) {
     return next(new AppError("User ID is required", 403));
   }
 
-  if (!session_id || !content_title || !course_id) {
+  if (!session_id || !(content_title || content_id) || !course_id) {
     return next(new AppError("All fields are required", 403));
   }
 
@@ -901,6 +903,9 @@ module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
   if (!session) {
     return next(new AppError("Session not found", 404));
   }
+  const existing = content_id && (session.content || []).find((c) => String(c.id) === String(content_id));
+  if (content_id && !existing) return next(new AppError("Lesson not found", 404));
+  if (existing && lessonVideo(existing)) return next(new AppError("This lesson already has a video", 409));
 
   const storage = getStorage();
   const mediaContents = uploaded.map((m) => ({
@@ -959,15 +964,17 @@ module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
     });
   }
 
-  const newSession = {
-    id: uuidv4(),
-    title: content_title,
-    session_Id: user_id,
-    status: 1,
-    medias: mediaContents,
-  };
-
-  session.content.push(newSession);
+  if (existing) {
+    existing.medias = [...(existing.medias || []), ...mediaContents];
+  } else {
+    session.content.push({
+      id: uuidv4(),
+      title: content_title,
+      session_Id: user_id,
+      status: 1,
+      medias: mediaContents,
+    });
+  }
 
   await updateDoc(courseDoc.ref, {
     lesson: courseData.lesson,

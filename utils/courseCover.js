@@ -1,9 +1,13 @@
 /**
  * The picture shown for a course: the one staff uploaded, or a designed cover
- * for its subject. Covers live on the website at /covers/<subject>-<tone>.webp.
+ * for its subject with its name on it. The website draws them at
+ * /covers/<subject>-<tone>/name.webp?tag=..&name=.. (without a name:
+ * /covers/<subject>-<tone>.webp).
  *
  * Decided here so the app, website and dashboard always show the same one.
  */
+const { programmeOf } = require("./programmes");
+
 const SITE = (process.env.COVERS_URL || "https://www.excelacademyonline.com").replace(/\/+$/, "");
 const TONES = ["peach", "ink", "orange", "sand"];
 
@@ -54,7 +58,27 @@ function toneOf(course, seed = SEED) {
   return TONES[((h >>> 0) + (/revision/.test(t) ? 2 : 0)) % 4];
 }
 
-const designedCover = (course) => `${SITE}/covers/${subjectOf(course)}-${toneOf(course)}.webp`;
+/**
+ * "CITN PT1 - Taxation of Companies (Premium)" is tagged "CITN PT1" and named
+ * "Taxation of Companies". Mirrors `tag` and `base` in the app's CoursesModel.
+ */
+function coverWords(course) {
+  const title = String((course && course.title) || "").trim();
+  const program = title ? programmeOf(course) : "";
+  const mine = program && title.toUpperCase().startsWith(program.toUpperCase());
+  const head = mine ? /^([^-–:]+?)\s*[-–:]\s+|^(\S+ ATS \d)\s+/.exec(title) : null;
+  const kind = /\s*\((premium|revision)\)\s*$/i;
+  const name = title.slice(head ? head[0].length : 0).replace(kind, "").trim();
+  const tag = head ? head[1] || head[2] : program;
+  return { name, tag: [tag, /\(revision\)\s*$/i.test(title) && "Revision"].filter(Boolean).join(" · ") };
+}
+
+function designedCover(course) {
+  const art = `${SITE}/covers/${subjectOf(course)}-${toneOf(course)}`;
+  const { name, tag } = coverWords(course);
+  if (!name) return `${art}.webp`;
+  return `${art}/name.webp?${new URLSearchParams({ ...(tag && { tag }), name, v: "1" })}`;
+}
 
 /** Pictures from the old website (uploads/2022/10/...) were lost with its server. */
 const isLost = (url) => !/^https?:\/\/.+\..+\/.+/.test(url) || /\/wp-content\/?$|\/wp-content\/uploads\/\d{4}\//.test(url);
@@ -64,4 +88,4 @@ function courseCover(course) {
   return isLost(own) ? designedCover(course || {}) : own;
 }
 
-module.exports = { courseCover, designedCover, subjectOf, toneOf, SUBJECTS, TONES };
+module.exports = { courseCover, designedCover, coverWords, subjectOf, toneOf, SUBJECTS, TONES };
