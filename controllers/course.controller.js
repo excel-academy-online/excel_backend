@@ -955,6 +955,7 @@ module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
             image: downloadURL,
             thumbnail: downloadURL,
             type: mediaType,
+            size: file.size || file.buffer.length,
             status: 1,
           });
 

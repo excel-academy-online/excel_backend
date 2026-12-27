@@ -28,7 +28,7 @@ const toInt = (v) => {
   return Number.isFinite(n) ? Math.round(n) : 0;
 };
 
-const { lessonVideo: firstVideo } = require("./lessonMedia");
+const { lessonVideo: firstVideo, lessonFiles } = require("./lessonMedia");
 
 /**
  * @param {object}  course    Firestore course document (with `_id` or `id`)
@@ -45,7 +45,8 @@ function legacyCourse(course, { owned = false, withLessons = true } = {}) {
         _id: String(session.id || ""),
         lesson_name: session.session_name || "",
         subscriptionRequired: !owned,
-        modules: (session.content || []).map((item) => {
+        // A PDF on its own is course material, not a lesson to watch.
+        modules: (session.content || []).filter((item) => firstVideo(item) || !lessonFiles(item).length).map((item) => {
           const video = firstVideo(item);
           return {
             _id: String(item.id || ""),
@@ -59,6 +60,20 @@ function legacyCourse(course, { owned = false, withLessons = true } = {}) {
           };
         }),
       }));
+
+  // PDFs, Word files and pictures staff added. Everyone sees what there is; only owners get the links.
+  const materials = !withLessons
+    ? []
+    : (course.lesson || []).flatMap((session) =>
+        (session.content || []).flatMap((item) =>
+          lessonFiles(item).map((f, i) => ({
+            _id: `${item.id || ""}-${i}`,
+            name: item.title || "File",
+            section: session.session_name || "",
+            kind: f.kind,
+            size: f.size,
+            url: owned ? f.url : "",
+          }))));
 
   return {
     _id: id,
@@ -78,6 +93,7 @@ function legacyCourse(course, { owned = false, withLessons = true } = {}) {
     owned,
     lessonCount: (course.lesson || []).reduce((n, s) => n + (s.content || []).length, 0),
     lessons,
+    materials,
   };
 }
 

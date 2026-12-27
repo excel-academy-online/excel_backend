@@ -37,6 +37,18 @@ const ok = (name, pass) => { console.log(`${pass ? "  ok  " : " FAIL "} ${name}`
   ok("its owner is told nothing is playable", (({ firebase_id, hasVideo, subscriptionRequired }) => !firebase_id && !hasVideo && !subscriptionRequired)(legacyCourse(course, { owned: true }).lessons[0].modules[1]));
   ok("a video can be added to it", (await attach("wp-1")) === 200 && course.lesson[0].content.length === 2 && legacyCourse(course, { owned: true }).lessons[0].modules[1].firebase_id === url);
   ok("not twice, and not to a lesson that isn't there", (await attach("wp-1")) === 409 && (await attach("nope")) === 404);
+
+  // Course materials.
+  const withFiles = { id: "c3", lesson: [{ id: "s", session_name: "Week 1", content: [
+    { id: "v", title: "Intro", medias: [{ type: "video", url }] },
+    { id: "p", title: "Week 1 notes", medias: [{ type: "pdf", url: "https://x/notes.pdf", size: 2048 }] },
+    { id: "w", title: "Worksheet", medias: [{ type: "unknown", image: "https://x/sheet.docx" }] },
+    { id: "m", title: "Wrongly saved", medias: [{ type: "unknown", url }] }] }] };
+  const mine = legacyCourse(withFiles, { owned: true }), theirs = legacyCourse(withFiles);
+  ok("PDF and Word files are materials, not locked lessons", mine.lessons[0].modules.map((m) => m._id).join() === "v,m" && mine.materials.map((m) => m.kind).join() === "pdf,doc");
+  ok("someone who paid can open them", mine.materials[0].url === "https://x/notes.pdf" && mine.materials[0].size === 2048 && mine.materials[0].section === "Week 1");
+  ok("someone who has not sees the names, never the links", theirs.materials.length === 2 && !JSON.stringify(theirs).includes("https://x/"));
+  ok("they don't hold back progress", courseProgress(withFiles, ["v", "m"]).percentage === 100);
   if (fails) process.exit(1);
   process.exit(0);
 })();
