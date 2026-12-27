@@ -4,10 +4,11 @@
  * Rules (they match the numbers the app shows):
  *   - A student's invite link is https://excelacademyonline.com/invite/{uid}.
  *   - A new account (under 30 days old) may submit one link, once.
- *   - The referrer is rewarded only when the friend makes their first paid
- *     purchase: NGN 4,000 earned = 800 points. Sign-ups alone earn nothing,
- *     so fake accounts can't farm rewards.
- *   - 400 points cash out as NGN 2,000. A payout request reserves the points;
+ *   - The referrer is rewarded once per friend, when that friend's completed
+ *     purchases add up to NGN 100,000 or more: NGN 5,000 = 1,000 points.
+ *     Only money actually paid counts, not coupons or cart credit.
+ *   - Rewards given under the old rule (NGN 4,000 on a first purchase) stay.
+ *   - 200 points cash out as NGN 1,000. A payout request reserves the points;
  *     an admin marks it paid, or rejects it (which releases the points).
  *
  *   referrals/{refereeUid}  { referrerUid, refereeUid, refereeName, status: pending|rewarded,
@@ -20,13 +21,15 @@ const { db, admin } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
 
-const POINTS_PER_CASH_UNIT = 400;
-const NAIRA_PER_CASH_UNIT = 2000;
-const NAIRA_PER_INVITE = 4000;
+const POINTS_PER_CASH_UNIT = 200;
+const NAIRA_PER_CASH_UNIT = 1000;
+const NAIRA_PER_INVITE = 5000;
+const FRIEND_MUST_SPEND = 100000;
 const POINTS_PER_INVITE = (NAIRA_PER_INVITE / NAIRA_PER_CASH_UNIT) * POINTS_PER_CASH_UNIT;
 const NEW_ACCOUNT_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
 
+const ngn = (n) => `NGN ${Number(n).toLocaleString("en-NG")}`;
 const now = () => new Date().toISOString();
 const profile = (uid) => db.collection("studentProfiles").doc(uid);
 
@@ -78,20 +81,28 @@ exports.ClaimReferral = catchAsync(async (req, res) => {
     return data;
   });
 
+  // They may have bought courses before adding the link.
+  await exports.creditReferral(req.uid);
+
   res.status(201).json({
     status: "ok",
-    message: "Invite accepted. Your friend is rewarded when you make your first purchase.",
+    message: `Invite accepted. Your friend is rewarded once you have spent ${ngn(FRIEND_MUST_SPEND)} on courses.`,
     data: { referrerUid: record.referrerUid, status: record.status },
   });
 });
 
 /**
  * Called by the payment flow after a purchase is fulfilled. Rewards the
- * referrer the first time; later purchases do nothing. Never throws.
+ * referrer once, when the friend's purchases reach the target. Never throws.
  */
 exports.creditReferral = async function creditReferral(refereeUid) {
   try {
     const ref = db.collection("referrals").doc(refereeUid);
+    const invite = await ref.get();
+    if (!invite.exists || invite.data().status !== "pending") return;
+    const orders = await db.collection("orders").where("uid", "==", refereeUid).get();
+    const spent = orders.docs.map((d) => d.data()).filter((o) => o.status === "completed").reduce((s, o) => s + (Number(o.amount) || 0), 0);
+    if (spent < FRIEND_MUST_SPEND) return;
     const rewarded = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists || snap.data().status !== "pending") return null;
@@ -102,7 +113,7 @@ exports.creditReferral = async function creditReferral(refereeUid) {
       await require("./notification.controller").notify(rewarded.referrerUid, {
         type: "account",
         title: "You earned a referral reward",
-        body: `${rewarded.refereeName || "A friend you invited"} made their first purchase. +${POINTS_PER_INVITE} points (NGN ${NAIRA_PER_INVITE.toLocaleString("en-NG")}).`,
+        body: `${rewarded.refereeName || "A friend you invited"} has now spent ${ngn(FRIEND_MUST_SPEND)} on courses. +${POINTS_PER_INVITE} points (${ngn(NAIRA_PER_INVITE)}).`,
         data: { screen: "referral" },
       });
     }

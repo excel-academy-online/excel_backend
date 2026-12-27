@@ -434,25 +434,37 @@ function seed() {
     fails(await call(ref.ClaimReferral, { uid: "u1", body: { link: "https://excelacademyonline.com/invite/u2" } }), 400);
     fails(await call(ref.ClaimReferral, { uid: "u2", body: { link: "https://excelacademyonline.com/invite/ghost123" } }), 404);
   });
-  await test("a referral pays nothing until the friend buys, then pays once", async () => {
+  await test("a referral pays once, when the friend’s completed purchases reach 100,000", async () => {
     ok(await call(ref.ClaimReferral, { uid: "u2", body: { link: "https://excelacademyonline.com/invite/u1" } }));
     fails(await call(ref.ClaimReferral, { uid: "u2", body: { link: "https://excelacademyonline.com/invite/u1" } }), 409);
     let s = ok(await call(ref.Stats, { uid: "u1", query: { period: "week" } }));
     assert.strictEqual(s.body.data.referrals, 1);
     assert.strictEqual(s.body.data.points, 0);
-    await ref.creditReferral("u2");
-    await ref.creditReferral("u2");
+    const buy = async (id, amount, status = "completed", uid = "u2") => {
+      store.orders = { ...store.orders, [id]: { uid, amount, status } };
+      await ref.creditReferral("u2");
+      return ok(await call(ref.Stats, { uid: "u1", query: { period: "allTime" } })).body.data.points;
+    };
+    const kept = store.orders;
+    store.orders = {};
+    assert.strictEqual(await buy("r1", 60000), 0);
+    assert.strictEqual(await buy("r2", 90000, "refunded"), 0);
+    assert.strictEqual(await buy("r3", 90000, "completed", "u3"), 0);
+    assert.strictEqual(await buy("r4", 39999), 0);
+    assert.strictEqual(await buy("r5", 1), 1000);
+    assert.strictEqual(await buy("r6", 200000), 1000);
+    store.orders = kept;
     s = ok(await call(ref.Stats, { uid: "u1", query: { period: "allTime" } }));
-    assert.strictEqual(s.body.data.points, 800);
-    assert.strictEqual(s.body.data.totalEarnedNaira, 4000);
-    assert.strictEqual(s.body.data.claimableNaira, 4000);
+    assert.strictEqual(s.body.data.points, 1000);
+    assert.strictEqual(s.body.data.totalEarnedNaira, 5000);
+    assert.strictEqual(s.body.data.claimableNaira, 5000);
   });
   await test("payout needs bank details and reserves the points", async () => {
     fails(await call(ref.RequestPayout, { uid: "u1" }), 400);
     fails(await call(ref.SetBank, { uid: "u1", body: { accountNumber: "123", bankName: "GTB", accountName: "Ada" } }), 400);
     ok(await call(ref.SetBank, { uid: "u1", body: { accountNumber: "0123456789", bankName: "GTB", accountName: "Ada" } }));
     const p = ok(await call(ref.RequestPayout, { uid: "u1" }));
-    assert.strictEqual(p.body.data.amountNaira, 4000);
+    assert.strictEqual(p.body.data.amountNaira, 5000);
     fails(await call(ref.RequestPayout, { uid: "u1" }), 409);
     const s = ok(await call(ref.Stats, { uid: "u1", query: { period: "allTime" } }));
     assert.strictEqual(s.body.data.points, 0);
@@ -462,7 +474,7 @@ function seed() {
     ok(await call(ref.AdminDecidePayout, { uid: "staff", role: "admin", params: { id }, body: { status: "rejected" } }));
     fails(await call(ref.AdminDecidePayout, { uid: "staff", role: "admin", params: { id }, body: { status: "paid" } }), 409);
     const s = ok(await call(ref.Stats, { uid: "u1", query: { period: "allTime" } }));
-    assert.strictEqual(s.body.data.points, 800);
+    assert.strictEqual(s.body.data.points, 1000);
   });
 
   /* reviews & quiz stats */
