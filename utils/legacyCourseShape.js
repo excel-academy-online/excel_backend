@@ -26,8 +26,7 @@ const toInt = (v) => {
   return Number.isFinite(n) ? Math.round(n) : 0;
 };
 
-const firstVideo = (item) =>
-  (item.medias || []).find((m) => m && m.type === "video" && m.url) || null;
+const { lessonVideo: firstVideo } = require("./lessonMedia");
 
 /**
  * @param {object}  course    Firestore course document (with `_id` or `id`)

@@ -8,7 +8,8 @@
  * Rounds down, so 100% means every video is watched, but any progress shows
  * at least 1% (1 of 101 videos is not "0%").
  */
-const hasVideo = (item) => (item.medias || []).some((m) => m && m.type === "video" && m.url);
+const { lessonVideo } = require("./lessonMedia");
+const hasVideo = (item) => Boolean(lessonVideo(item));
 
 function videoIds(course) {
   return (course.lesson || []).flatMap((s) => (s.content || []).filter(hasVideo).map((i) => String(i.id)));

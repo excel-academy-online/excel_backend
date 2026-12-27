@@ -901,6 +901,7 @@ module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
 
   const storage = getStorage();
   const mediaContents = uploaded.map((m) => ({
+    url: m.url,
     image: m.url,
     thumbnail: m.url,
     type: ["video", "image", "pdf", "doc"].includes(m.type) ? m.type : "unknown",
@@ -942,6 +943,7 @@ module.exports.uploadSessionContent = catchAsync(async (req, res, next) => {
           }
 
           mediaContents.push({
+            url: downloadURL,
             image: downloadURL,
             thumbnail: downloadURL,
             type: mediaType,
