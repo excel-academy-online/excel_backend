@@ -140,7 +140,7 @@ chmod 755 /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 systemctl enable -q --now certbot-renew.timer
 cat > /etc/nginx/conf.d/excel-media.conf <<EOF
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
     server_name $DOMAIN;
     ssl_certificate $CERT/fullchain.pem;
     ssl_certificate_key $CERT/privkey.pem;
