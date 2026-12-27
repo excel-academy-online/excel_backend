@@ -1,3 +1,4 @@
+const { courseCover } = require("../utils/courseCover");
 const catchAsync = require("../utils/errors/catchAsync");
 const PDFDocument = require("pdfkit");
 const fs = require("fs");
@@ -376,7 +377,7 @@ module.exports.getAllCertificates = catchAsync(async (req, res, next) => {
         : {};
       const modifyCourseDetails = {
         courseTitle: courseData?.title,
-        courseImage: courseData?.thumbnail,
+        courseImage: courseCover(courseData),
       };
       const modifyStudentDetails = {
         studentName: studentData?.name,

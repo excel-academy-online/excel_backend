@@ -10,6 +10,7 @@ const {
   getDownloadURL,
   uploadBytesResumable, uniquePath,
 } = require("../utils/adminStorage");
+const { courseCover } = require("../utils/courseCover");
 const { bucket } = require("../firebaseadminvar");
 const {
   getFirestore,
@@ -209,6 +210,8 @@ async function getCourseFunction(next) {
       const processedCourse = {
         ...rest,
         id: data.id || doc.id,
+        // What students see: the uploaded picture, or the designed cover.
+        cover: courseCover(data),
         faqCount: data.faq?.length || 0,
         lessonCount: data.lesson?.length || 0,
         quizCount: data.quiz?.length || 0,

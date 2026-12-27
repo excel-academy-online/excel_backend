@@ -21,6 +21,8 @@
 // Which programme a course is listed under (shared with the dashboard).
 const { programmeOf } = require("./programmes");
 
+const { courseCover } = require("./courseCover");
+
 const toInt = (v) => {
   const n = Number(String(v ?? "").replace(/[^0-9.]/g, ""));
   return Number.isFinite(n) ? Math.round(n) : 0;
@@ -64,7 +66,7 @@ function legacyCourse(course, { owned = false, withLessons = true } = {}) {
     title: course.title || "",
     creator: course.creator || "",
     description: course.description || "",
-    thumbnail: course.thumbnail || course.image || "",
+    thumbnail: courseCover(course),
     price: toInt(course.price),
     // Free on the old website; enrolled via /students/enroll-free, no payment.
     isFree: course.isFree === true,
