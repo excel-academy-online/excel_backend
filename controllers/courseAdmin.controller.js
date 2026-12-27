@@ -4,7 +4,8 @@
  *   GET   /api/course/programmes        the app's programmes, with their levels
  *                                       and how many courses each has
  *   PATCH /api/course/:courseId/edit    change a course's title, price,
- *                                       programme, level, package or status
+ *                                       programme, level, package, status or
+ *                                       picture (multipart, field "image")
  *
  * The app lists a course under a programme by its `program` code and under a
  * level by its `level` text (see utils/programmes.js), so the dashboard edits
@@ -14,6 +15,12 @@ const { db } = require("../firebaseadminvar");
 const AppError = require("../utils/errors/AppError");
 const catchAsync = require("../utils/errors/catchAsync");
 const { PROGRAMMES, CODES, programmeOf, refreshProgrammes } = require("../utils/programmes");
+
+/** Is it a picture phones and browsers can show? Judged by its first bytes. */
+const isPicture = (b) =>
+  (b[0] === 0xff && b[1] === 0xd8) ||
+  (b[0] === 0x89 && b.toString("latin1", 1, 4) === "PNG") ||
+  (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP");
 
 const norm = (s) => String(s || "").trim().toUpperCase();
 
@@ -177,12 +184,20 @@ exports.UpdateCourse = catchAsync(async (req, res, next) => {
     patch.status = s;
   }
   if (b.isFree !== undefined) patch.isFree = b.isFree === true || b.isFree === "true";
-  if (!Object.keys(patch).length) return next(new AppError("Nothing to change", 400));
+  if (!Object.keys(patch).length && !req.file) return next(new AppError("Nothing to change", 400));
+  if (req.file && !isPicture(req.file.buffer)) return next(new AppError("Use a JPEG, PNG or WebP picture", 400));
 
   const after = { ...snap.data(), ...patch };
   const touchesSale = ["status", "price", "isFree"].some((k) => k in patch);
   if (touchesSale && Number(after.status) === 1 && !after.isFree && !(Number(after.price) > 0)) {
     return next(new AppError("Set a price (or mark it free) before publishing - students can't buy a course with no price", 400));
+  }
+
+  // Last, so a refused edit leaves no stray file behind.
+  if (req.file) {
+    const store = require("../utils/adminStorage");
+    const up = await store.uploadBytes(store.ref(store.getStorage(), store.uniquePath("courses", req.file.originalname)), req.file.buffer);
+    patch.thumbnail = patch.image = await store.getDownloadURL(up.ref);
   }
 
   patch.dateUpdated = new Date().toISOString();

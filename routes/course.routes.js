@@ -85,7 +85,7 @@ router.get("/programmes/public", optionalAuth, courseAdmin.PublicProgrammes);
 router.get("/programmes", ...requireAdmin, courseAdmin.ListProgrammes);
 router.post("/programmes", ...requireAdmin, courseAdmin.AddProgramme);
 router.patch("/programmes/:code", ...requireAdmin, courseAdmin.EditProgramme);
-router.patch("/:courseId/edit", ...requireAdmin, courseAdmin.UpdateCourse);
+router.patch("/:courseId/edit", ...requireAdmin, upload.single("image"), courseAdmin.UpdateCourse);
 router.patch("/:courseId/reorder", ...requireAdmin, courseAdmin.Reorder);
 
 // Course reviews: anyone reads, enrolled students write their own.

@@ -1620,7 +1620,10 @@ module.exports.createProgramCourse = catchAsync(async (req, res, next) => {
     cancelPrice,
     level,
     program,
+    status,
   } = req.body;
+  // A draft: hidden from students, and only the title is needed.
+  const draft = String(status) === "0";
 
   if (!user_id) {
     return next(new AppError("userid is required", 403));
@@ -1635,81 +1638,56 @@ module.exports.createProgramCourse = catchAsync(async (req, res, next) => {
   }
   // A level is needed only where the programme has levels (ANAN, CPA... don't).
   const programLevels = (PROGRAMMES.find((p) => p.code === programCode) || { levels: [] }).levels;
-  if (!price || !title || (!level && programLevels.length)) {
+  if (!String(title || "").trim()) return next(new AppError("A title is required", 403));
+  if (!draft && (!price || (!level && programLevels.length))) {
     return next(new AppError("All fields are required", 403));
   }
   if (level && programLevels.length && !programLevels.includes(String(level).trim().toUpperCase())) {
     return next(new AppError(`"${level}" is not a ${programCode} level`, 400));
   }
 
-  if (!req.file) {
-    console.log("no file");
-    return next(new AppError("Error: No image uploaded", 400));
-  }
+  if (!req.file && !draft) return next(new AppError("Error: No image uploaded", 400));
 
   const firestore = getFirestore();
-  const storage = getStorage();
-  const imageBuffer = req.file.buffer;
+  let picture = "";
+  if (req.file) {
+    const task = uploadBytesResumable(ref(getStorage(), `courses/${req.file.originalname}`), req.file.buffer);
+    await task;
+    picture = await getDownloadURL(task.snapshot.ref);
+  }
 
-  const storageRef = ref(storage, `courses/${req.file.originalname}`);
+  const courseRef = doc(collection(firestore, "courses"));
+  const courseData = {
+    price: price || 0,
+    dateCreated: new Date().toUTCString(),
+    date: new Date().toUTCString(),
+    thumbnail: picture,
+    title: String(title).trim(),
+    cancelPrice: cancelPrice || price || 0,
+    creator: creator || "",
+    description: description || "",
+    image: picture,
+    package: package || "",
+    instructorId: user_id,
+    instructor: user_id,
+    id: courseRef.id,
+    programId: program_id || "",
+    program: programCode,
+    level: String(level || "").trim().toUpperCase(),
+    assignment: [],
+    quiz: [],
+    lesson: [],
+    exams: [],
+    faq: [],
+    status: draft ? 0 : 1,
+  };
+  await setDoc(courseRef, courseData);
 
-  // Upload file to Firebase Storage
-  const uploadTask = uploadBytesResumable(storageRef, imageBuffer);
-
-  uploadTask.on(
-    "state_changed",
-    (snapshot) => {
-      const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-      console.log("Upload is " + progress + "% done");
-    },
-    (error) => {
-      console.error("Error uploading image:", error);
-      return next(new AppError(error.message));
-    },
-    async () => {
-      const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-      console.log("Image uploaded successfully! Download URL:", downloadURL);
-
-      const courseRef = doc(collection(firestore, "courses"));
-      const courseData = {
-        price: price,
-        dateCreated: new Date().toUTCString(),
-        date: new Date().toUTCString(),
-        thumbnail: downloadURL,
-        title: title,
-        cancelPrice: cancelPrice,
-        creator: creator,
-        description: description,
-        image: downloadURL,
-        package: package,
-        instructorId: user_id,
-        instructor: user_id,
-        id: courseRef.id,
-        programId: program_id,
-        program: programCode,
-        level: String(level || "").trim().toUpperCase(),
-        assignment: [],
-        quiz: [],
-        lesson: [],
-        exams: [],
-        faq: [],
-        status: 1,
-      };
-
-      // Save course data to Firestore
-      await setDoc(courseRef, courseData).catch((error) => {
-        console.error(error);
-        return next(new AppError("Failed to upload course"));
-      });
-
-      // Return the created course in the response
-      res.status(200).json({
-        status: "ok",
-        message: "Course Uploaded Successfully",
-        data: courseData, // Returning the created course
-      });
-    }
-  );
+  res.status(200).json({
+    status: "ok",
+    message: draft ? "Draft saved" : "Course Uploaded Successfully",
+    data: courseData,
+  });
 });
 
 module.exports.deleteCourse = catchAsync(async (req, res, next) => {
