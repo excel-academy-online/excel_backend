@@ -1,5 +1,5 @@
 /**
- *   POST   /api/students/session/claim     { deviceId, deviceName, platform }  (app, after sign-in)
+ *   POST   /api/students/session/claim     { deviceId, deviceName, platform, takeover? }  (app and website, after sign-in)
  *   POST   /api/students/session/release   { deviceId }                        (app, on log out)
  *   GET    /api/students/:uid/device        staff: which phone holds the account
  *   DELETE /api/students/:uid/device        staff: sign it out (lost phone)
@@ -14,9 +14,9 @@ exports.Claim = catchAsync(async (req, res, next) => {
   if (ADMIN_ROLES.includes(req.role)) {
     return res.status(200).json({ status: "ok", message: "Staff accounts can use several devices", data: { exempt: true } });
   }
-  const { deviceId, deviceName, platform } = req.body || {};
+  const { deviceId, deviceName, platform, takeover } = req.body || {};
   if (!deviceId) return next(new AppError("deviceId is required", 400));
-  const r = await sessions.claim(req.uid, deviceId, deviceName, platform);
+  const r = await sessions.claim(req.uid, deviceId, deviceName, platform, takeover);
   if (!r.ok) {
     return res.status(409).json({
       status: "fail",

@@ -68,6 +68,32 @@ const s = require("../utils/deviceSessions");
     assert.strictEqual((await s.claim("u2", "new", "New phone")).ok, true);
   });
 
+  await test("one phone and one browser can be signed in together", async () => {
+    assert.strictEqual((await s.claim("u3", "phoneA", "Tecno")).ok, true);
+    assert.strictEqual((await s.claim("u3", "web-1", "Chrome on Windows", "web")).ok, true);
+    assert.strictEqual(await s.allowed("u3", "phoneA"), true);
+    assert.strictEqual(await s.allowed("u3", "web-1"), true);
+  });
+  await test("a second browser is stopped until it takes over, which stops the first", async () => {
+    const r = await s.claim("u3", "web-2", "Safari");
+    assert.deepStrictEqual([r.ok, r.deviceName], [false, "Chrome on Windows"]);
+    assert.strictEqual(await s.allowed("u3", "web-2"), false);
+    assert.strictEqual((await s.claim("u3", "web-2", "Safari", "web", true)).ok, true);
+    assert.strictEqual(await s.allowed("u3", "web-1"), false);
+    assert.strictEqual(await s.allowed("u3", "phoneA"), true);
+  });
+  await test("a second phone can't take over", async () => {
+    assert.strictEqual((await s.claim("u3", "phoneB", "Infinix", "android", true)).ok, false);
+  });
+  await test("leaving one browser keeps the phone; staff sign-out frees both", async () => {
+    await s.release("u3", "web-2");
+    assert.strictEqual((await s.claim("u3", "web-3")).ok, true);
+    assert.strictEqual(await s.allowed("u3", "phoneB"), false);
+    await s.forceRelease("u3");
+    assert.strictEqual((await s.claim("u3", "web-4")).ok, true);
+    assert.strictEqual((await s.claim("u3", "phoneB")).ok, true);
+  });
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed.`);
   process.exit(passed === results.length ? 0 : 1);

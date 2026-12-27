@@ -5,6 +5,11 @@
  *
  * - The app claims the account for its device right after signing in. A
  *   second phone is refused until the first one logs out (release).
+ * - The website has a place of its own, deviceSessions/{uid}__web, so a student
+ *   can use one phone and one browser. Browser ids start with "web-". Browsers
+ *   get cleared and forgotten in cyber cafes, so instead of being refused, the
+ *   student may move the account to the browser in front of them ([takeover]),
+ *   which stops it in the other one. Phones can't do this.
  * - A device not seen for RELEASE_AFTER_DAYS is treated as gone, so a lost
  *   phone can't lock a student out for ever; staff can also release it.
  * - Every app request carries X-Device-Id; requireAuth rejects one from a
@@ -21,16 +26,19 @@ const SEEN_EVERY_MS = 6 * 3600 * 1000; // refresh lastSeen at most this often
 
 const cache = new Map(); // uid -> { at, session|null }
 
-const ref = (uid) => db.collection(COLLECTION).doc(String(uid));
+const isWeb = (deviceId) => String(deviceId || "").startsWith("web-");
+/** The record a device competes for: the phone's or the browser's. */
+const slot = (uid, deviceId) => (isWeb(deviceId) ? `${uid}__web` : String(uid));
+const ref = (id) => db.collection(COLLECTION).doc(String(id));
 const expired = (s) => !s || Date.now() - Date.parse(s.lastSeen || s.claimedAt || 0) > RELEASE_AFTER_DAYS * 86400000;
 const clean = (v, n) => String(v || "").trim().slice(0, n);
 
-async function current(uid) {
-  const hit = cache.get(uid);
+async function current(id) {
+  const hit = cache.get(id);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.session;
-  const snap = await ref(uid).get();
+  const snap = await ref(id).get();
   const session = snap.exists ? snap.data() : null;
-  cache.set(uid, { at: Date.now(), session });
+  cache.set(id, { at: Date.now(), session });
   return session;
 }
 
@@ -38,14 +46,16 @@ async function current(uid) {
  * Claims the account for this device. Returns { ok: true } or
  * { ok: false, deviceName, lastSeen } when another device holds it.
  */
-async function claim(uid, deviceId, deviceName, platform) {
+async function claim(uid, deviceId, deviceName, platform, takeover = false) {
   deviceId = clean(deviceId, 100);
   if (!deviceId) return { ok: false, error: "missing device id" };
+  const id = slot(uid, deviceId);
+  const move = takeover === true && isWeb(deviceId);
   const now = new Date().toISOString();
   const result = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref(uid));
+    const snap = await tx.get(ref(id));
     const s = snap.exists ? snap.data() : null;
-    if (s && s.deviceId !== deviceId && !expired(s)) {
+    if (s && s.deviceId !== deviceId && !expired(s) && !move) {
       return { ok: false, deviceName: s.deviceName || "another device", lastSeen: s.lastSeen || s.claimedAt };
     }
     const session = {
@@ -55,24 +65,27 @@ async function claim(uid, deviceId, deviceName, platform) {
       claimedAt: s && s.deviceId === deviceId ? s.claimedAt : now,
       lastSeen: now,
     };
-    tx.set(ref(uid), session);
+    tx.set(ref(id), session);
     return { ok: true, session };
   });
-  cache.set(uid, { at: Date.now(), session: result.ok ? result.session : (await ref(uid).get()).data() });
+  cache.set(id, { at: Date.now(), session: result.ok ? result.session : (await ref(id).get()).data() });
   return result.ok ? { ok: true } : result;
 }
 
 /** Frees the account if this device holds it (logging out). */
 async function release(uid, deviceId) {
-  const s = await current(uid);
-  if (s && s.deviceId === clean(deviceId, 100)) await ref(uid).delete();
-  cache.delete(uid);
+  const id = slot(uid, clean(deviceId, 100));
+  const s = await current(id);
+  if (s && s.deviceId === clean(deviceId, 100)) await ref(id).delete();
+  cache.delete(id);
 }
 
-/** Staff: sign the student out of their device so they can log in elsewhere. */
+/** Staff: sign the student out of their phone and browser so they can log in elsewhere. */
 async function forceRelease(uid) {
-  await ref(uid).delete();
-  cache.delete(uid);
+  for (const id of [String(uid), `${uid}__web`]) {
+    await ref(id).delete();
+    cache.delete(id);
+  }
 }
 
 /**
@@ -82,13 +95,14 @@ async function forceRelease(uid) {
 async function allowed(uid, deviceId) {
   deviceId = clean(deviceId, 100);
   if (!deviceId) return true;
-  const s = await current(uid);
+  const id = slot(uid, deviceId);
+  const s = await current(id);
   if (!s || expired(s)) return true;
   if (s.deviceId !== deviceId) return false;
   // Keep the holder "seen" so it isn't auto-released while in use.
   if (Date.now() - Date.parse(s.lastSeen || 0) > SEEN_EVERY_MS) {
     s.lastSeen = new Date().toISOString();
-    ref(uid).set({ lastSeen: s.lastSeen }, { merge: true }).catch(() => {});
+    ref(id).set({ lastSeen: s.lastSeen }, { merge: true }).catch(() => {});
   }
   return true;
 }
