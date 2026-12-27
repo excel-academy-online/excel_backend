@@ -181,11 +181,19 @@ async function getProgramsCourseLessonsFunction(id, next) {
 // cached briefly, and without the lesson trees - they made it ~600 KB and the
 // dashboard only shows the counts.
 let dashCoursesCache = null;
+const isStaff = (req) => ["admin", "superadmin"].includes(req.role);
+const isLive = (c) => Number(c.status) === 1;
+// Deleting only hides a course and stamps it, so a draft is hidden and unstamped.
+const isDeleted = (c) => !isLive(c) && Boolean(c.dateDeleted);
+/** What a public list may carry: published courses, without lessons or answers. */
+const publicCourses = (list) =>
+  list.filter(isLive).map(({ lesson, lessons, quiz, exams, assignment, ...rest }) => rest);
+
 async function getCourseFunction(next) {
   if (dashCoursesCache && Date.now() - dashCoursesCache.at < 30 * 1000) return dashCoursesCache.data;
   try {
     const { db } = require("../firebaseadminvar");
-    const snapshot = await db.collection("courses").where("status", "==", 1).get();
+    const snapshot = await db.collection("courses").get();
 
     if (snapshot.empty) {
       return false; // Return false if no documents are found
@@ -196,6 +204,7 @@ async function getCourseFunction(next) {
       const data = doc.data();
 
       // Add count properties for arrays
+      if (isDeleted(data)) return;
       const { lesson, ...rest } = data;
       const processedCourse = {
         ...rest,
@@ -1731,8 +1740,9 @@ module.exports.getAllProgramsCourses = catchAsync(async (req, res, next) => {
     return next(new AppError("program id is required", 403));
   }
 
-  const documents = await getProgramsCourseFunction(program_id, next, res);
-  console.log(documents, "documents");
+  const found = await getProgramsCourseFunction(program_id, next, res);
+  if (!found) return; // already answered
+  const documents = isStaff(req) ? found.filter((c) => !isDeleted(c)) : publicCourses(found);
 
   res.status(200).json({
     status: "ok",
@@ -1751,8 +1761,9 @@ module.exports.getAllCoursesViaLevel = catchAsync(async (req, res, next) => {
     return next(new AppError("level is required", 403));
   }
 
-  const documents = await getProgramsCourseViaLevelFunction(level, next, res);
-  console.log(documents, "documents");
+  const found = await getProgramsCourseViaLevelFunction(level, next, res);
+  if (!found) return; // already answered
+  const documents = isStaff(req) ? found.filter((c) => !isDeleted(c)) : publicCourses(found);
 
   res.status(200).json({
     status: "ok",
@@ -1787,7 +1798,9 @@ module.exports.getAllCourses = catchAsync(async (req, res, next) => {
     return next(new AppError("user id is required", 403));
   }
 
-  const documents = await getCourseFunction(next);
+  const all = await getCourseFunction(next);
+  // Drafts are for staff only: this route is open to anyone.
+  const documents = all && (isStaff(req) ? all : publicCourses(all));
 
   if (documents) {
     res.status(200).json({
@@ -1839,6 +1852,10 @@ module.exports.GetCourseDetails = catchAsync(async (req, res, next) => {
   let courseDetails = innerCourseId;
   if (courseRepo.source === "firestore") {
     const owned = await ownsCourse(req.uid, courseId);
+    // A hidden course opens only for staff and for students who already own it.
+    if (!isLive(innerCourseId) && !owned && !isStaff(req)) {
+      return next(new AppError("This course does not exist. Please check course ID", 403));
+    }
     courseDetails = legacyCourse(innerCourseId, { owned });
     // Owners also get which lessons they've watched, so the app can tick them.
     if (owned) {
@@ -1875,6 +1892,7 @@ async function allCoursesCached() {
 }
 module.exports._resetCatalogueCache = () => {
   catalogueCache = null;
+  dashCoursesCache = null;
   // "Popular / new" lists are built from the same courses.
   require("./discover.controller")._resetCache();
 };
@@ -2013,13 +2031,9 @@ module.exports.searchCourses = catchAsync(async (req, res, next) => {
 
     // Collect search results. This route is public, so lessons (video links)
     // and quiz/exam answers are left out for anyone who isn't staff.
-    const isStaff = ["admin", "superadmin"].includes(req.role);
-    const searchResults = [];
-    querySnapshot.forEach((doc) => {
-      const data = doc.data();
-      if (!isStaff) for (const k of ["lesson", "lessons", "quiz", "exams", "assignment"]) delete data[k];
-      searchResults.push(data);
-    });
+    const found = [];
+    querySnapshot.forEach((doc) => found.push(doc.data()));
+    const searchResults = isStaff(req) ? found : publicCourses(found);
 
     res.status(200).json({
       status: "ok",
