@@ -94,6 +94,16 @@ const s = require("../utils/deviceSessions");
     assert.strictEqual((await s.claim("u3", "phoneB")).ok, true);
   });
 
+  await test("staff see the phone and the browser", async () => {
+    await s.claim("u4", "web-9", "Chrome on Windows", "web");
+    let d = await s.describe("u4");
+    assert.deepStrictEqual([d.phone, d.browser.deviceName, d.deviceName], [null, "Chrome on Windows", "Chrome on Windows"]);
+    await s.claim("u4", "phoneZ", "Tecno");
+    d = await s.describe("u4");
+    assert.deepStrictEqual([d.phone.deviceName, d.browser.deviceName, d.deviceName], ["Tecno", "Chrome on Windows", "Tecno"]);
+    assert.strictEqual(await s.describe("nobody"), null);
+  });
+
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed.`);
   process.exit(passed === results.length ? 0 : 1);

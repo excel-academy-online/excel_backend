@@ -109,8 +109,9 @@ async function allowed(uid, deviceId) {
 
 /** For the dashboard's student page. */
 async function describe(uid) {
-  const s = await current(uid);
-  return s && !expired(s) ? { deviceName: s.deviceName, platform: s.platform, claimedAt: s.claimedAt, lastSeen: s.lastSeen } : null;
+  const [phone, browser] = (await Promise.all([current(String(uid)), current(`${uid}__web`)])).map((s) =>
+    s && !expired(s) ? { deviceName: s.deviceName, platform: s.platform, claimedAt: s.claimedAt, lastSeen: s.lastSeen } : null);
+  return phone || browser ? { ...(phone || browser), phone, browser } : null;
 }
 
 module.exports = { claim, release, forceRelease, allowed, describe, RELEASE_AFTER_DAYS };
