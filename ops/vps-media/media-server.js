@@ -4,7 +4,7 @@
  * Lets dashboard admins list, upload and delete lesson videos in the courses
  * site's uploads folder, which the app streams from. Nothing else.
  *
- *  - Listens on 127.0.0.1 only; Apache forwards https://courses.excelacademyonline.com/media-api/.
+ *  - Listens on 127.0.0.1 only; nginx forwards https://courses.excelacademyonline.com/media-api/.
  *  - Every request needs a Firebase ID token of an admin (role "admin" or
  *    "superadmin"), checked against Google's public keys - the same login the
  *    dashboard uses. No other secrets live here.
@@ -25,16 +25,26 @@ const { execFile } = require("child_process");
 
 const PORT = Number(process.env.PORT || 8787);
 const PROJECT = process.env.FIREBASE_PROJECT || "excel-academy-online";
-const UPLOADS = process.env.UPLOADS || "/home/exceuapm/courses.excelacademyonline.com/wp-content/uploads";
+const UPLOADS = process.env.UPLOADS || "/srv/excel/uploads";
 const PUBLIC_BASE = process.env.PUBLIC_BASE || "https://courses.excelacademyonline.com/wp-content/uploads";
-const TRASH = process.env.TRASH || "/home/media-trash";
-const TMP = process.env.TMP_DIR || "/home/media-trash/.incoming";
+const TRASH = process.env.TRASH || "/srv/excel/trash";
+const TMP = process.env.TMP_DIR || "/srv/excel/trash/.incoming";
 const TRASH_DAYS = Number(process.env.TRASH_DAYS || 30);
 const ORIGINS = (process.env.ALLOWED_ORIGINS ||
-  "https://excel-academy-dashboard.vercel.app,http://localhost:5173,http://localhost:4173").split(",");
+  "https://admin.excelacademyonline.com,https://excel-academy-dashboard.vercel.app,http://localhost:5173,http://localhost:4173").split(",");
 const VIDEO = /\.(mp4|m4v|mov|webm)$/i;
 const MAX_UPLOAD = 6 * 1024 * 1024 * 1024; // 6 GB per file
 const MAX_CHUNK = 16 * 1024 * 1024;
+// Images and documents (course covers, PDFs, certificates...) - replaces Firebase Storage.
+const FILES_DIR = "app-files";
+const MAX_FILE = 50 * 1024 * 1024;
+const FILE_TYPES = /\.(jpe?g|png|webp|gif|pdf|docx?|mp3)$/i;
+// Nightly database backups from the backend: outside the website, 30 days kept.
+const BACKUP_DIR = process.env.BACKUP_DIR || "/srv/excel/backups";
+const BACKUP_DAYS = 30;
+const MAX_BACKUP = 500 * 1024 * 1024;
+// The backend (Render) has no admin login; it sends this shared secret instead.
+const SERVER_KEY = process.env.MEDIA_SERVER_KEY || "";
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
@@ -233,7 +243,7 @@ async function purgeOld() {
 }
 
 /* ------------------------------------------------------------ uploads */
-// POST /uploads {name, size}      -> {id, received: 0}
+// POST /uploads {name, size, path?} -> {id, received: 0}  (path: put a lost video back at its old address)
 // GET  /uploads/:id               -> {received}  (to resume)
 // PUT  /uploads/:id?offset=N      body = next chunk (<= 16 MB)
 // POST /uploads/:id/finish        -> {path, url}
@@ -269,6 +279,8 @@ function putChunk(req, id, offset) {
   });
 }
 
+const exists = (abs) => fsp.access(abs).then(() => true, () => false);
+
 async function finishUpload(id) {
   const u = await uploadStatus(id);
   if (u.received !== u.size) throw new Error(`only ${u.received} of ${u.size} bytes received`);
@@ -284,17 +296,97 @@ async function finishUpload(id) {
   }
   const ext = (path.extname(u.name) || ".mp4").toLowerCase();
   const now = new Date();
-  const rel = `lessons/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}/${slug(u.name)}-${crypto
+  const rel = u.path || `lessons/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}/${slug(u.name)}-${crypto
     .randomBytes(3)
     .toString("hex")}${VIDEO.test(ext) ? ext : ".mp4"}`;
   const { abs } = safeRel(rel);
+  if (u.path && (await exists(abs))) throw new Error("that video is already on the server");
   await fsp.mkdir(path.dirname(abs), { recursive: true });
   await fsp.rename(path.join(TMP, id), abs);
   await fsp.chmod(abs, 0o644);
   uploads.delete(id);
   listCache.at = 0;
   log("uploaded", rel, u.size, "by", u.by);
-  return { path: rel, url: `${PUBLIC_BASE}/${rel}` };
+  return { path: rel, url: `${PUBLIC_BASE}/${rel.split("/").map(encodeURIComponent).join("/")}` };
+}
+
+/* ------------------------------------------------------------ files */
+
+/** Saves one image/document (the whole body) as app-files/<folder>/<unique name>. */
+function saveFile(req, folder, name, who) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      if (!FILE_TYPES.test(name)) return reject(new Error("only images, PDF, Word or MP3 files"));
+      const len = Number(req.headers["content-length"] || 0);
+      if (!len || len > MAX_FILE) return reject(new Error("files can be up to 50 MB"));
+      const dir = String(folder || "misc").replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 40) || "misc";
+      const ext = path.extname(name).toLowerCase();
+      const rel = `${FILES_DIR}/${dir}/${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}-${slug(name).slice(0, 50)}${ext}`;
+      const { abs } = safeRel(rel, { video: false });
+      await fsp.mkdir(path.dirname(abs), { recursive: true });
+      const tmp = path.join(TMP, crypto.randomBytes(12).toString("hex"));
+      const out = fs.createWriteStream(tmp);
+      let got = 0;
+      req.on("data", (c) => (got += c.length));
+      req.pipe(out);
+      out.on("error", reject);
+      req.on("error", reject);
+      out.on("finish", async () => {
+        try {
+          if (got !== len) throw new Error("upload cut short");
+          await fsp.rename(tmp, abs);
+          await fsp.chmod(abs, 0o644);
+          log("file saved", rel, len, "by", who);
+          resolve({ path: rel, url: `${PUBLIC_BASE}/${rel}`, size: len });
+        } catch (e) {
+          await fsp.rm(tmp, { force: true });
+          reject(e);
+        }
+      });
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+/* ------------------------------------------------------------ backups */
+
+/** Saves one gzipped database export and drops ones older than BACKUP_DAYS. */
+function saveBackup(req) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const len = Number(req.headers["content-length"] || 0);
+      if (!len || len > MAX_BACKUP) return reject(new Error("backup must be 1 byte to 500 MB"));
+      await fsp.mkdir(BACKUP_DIR, { recursive: true, mode: 0o700 });
+      const name = `firestore-${new Date().toISOString().replace(/[:.]/g, "-")}.json.gz`;
+      const abs = path.join(BACKUP_DIR, name);
+      const tmp = abs + ".part";
+      const out = fs.createWriteStream(tmp, { mode: 0o600 });
+      let got = 0;
+      req.on("data", (c) => (got += c.length));
+      req.pipe(out);
+      out.on("error", reject);
+      req.on("error", reject);
+      out.on("finish", async () => {
+        try {
+          if (got !== len) throw new Error("backup cut short");
+          await fsp.rename(tmp, abs);
+          const cutoff = Date.now() - BACKUP_DAYS * 24 * 3600 * 1000;
+          for (const f of await fsp.readdir(BACKUP_DIR)) {
+            const st = await fsp.stat(path.join(BACKUP_DIR, f)).catch(() => null);
+            if (st && st.mtimeMs < cutoff) await fsp.rm(path.join(BACKUP_DIR, f), { force: true });
+          }
+          log("backup saved", name, len);
+          resolve({ file: name, size: len });
+        } catch (e) {
+          await fsp.rm(tmp, { force: true });
+          reject(e);
+        }
+      });
+    } catch (e) {
+      reject(e);
+    }
+  });
 }
 
 /* ------------------------------------------------------------ server */
@@ -304,7 +396,7 @@ const server = http.createServer(async (req, res) => {
   if (ORIGINS.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader("Access-Control-Max-Age", "600");
   }
@@ -315,14 +407,42 @@ const server = http.createServer(async (req, res) => {
   if (route === "/health") return send(res, 200, { status: "ok" });
 
   let user;
-  try {
-    user = await verifyToken((req.headers.authorization || "").replace(/^Bearer /, ""));
-  } catch (e) {
-    return fail(res, 401, "Admin sign-in required");
+  const key = String(req.headers["x-media-key"] || "");
+  const isServer =
+    SERVER_KEY.length >= 32 && key.length === SERVER_KEY.length &&
+    crypto.timingSafeEqual(Buffer.from(key), Buffer.from(SERVER_KEY));
+  if (isServer) user = { email: "backend" };
+  else {
+    try {
+      user = await verifyToken((req.headers.authorization || "").replace(/^Bearer /, ""));
+    } catch (e) {
+      return fail(res, 401, "Admin sign-in required");
+    }
   }
   const who = user.email || user.user_id;
 
   try {
+    // Images/documents: PUT /files?folder=courses  (body = the file, X-File-Name = its name)
+    if (req.method === "PUT" && route === "/files") {
+      const name = decodeURIComponent(String(req.headers["x-file-name"] || url.searchParams.get("name") || ""));
+      return send(res, 201, { status: "ok", data: await saveFile(req, url.searchParams.get("folder"), name, who) });
+    }
+    // DELETE /files  {path: "app-files/..."} - only our own files, never lesson videos.
+    if (req.method === "DELETE" && route === "/files") {
+      const { path: p } = await readJson(req);
+      const { rel, abs } = safeRel(p, { video: false });
+      if (!rel.startsWith(FILES_DIR + "/")) return fail(res, 400, "Not an app file");
+      await fsp.rm(abs, { force: true });
+      log("file deleted", rel, "by", who);
+      return send(res, 200, { status: "ok", data: { removed: rel } });
+    }
+    // Database backup from the backend only (never an admin's browser).
+    if (req.method === "PUT" && route === "/backups") {
+      if (!isServer) return fail(res, 403, "Not allowed");
+      return send(res, 201, { status: "ok", data: await saveBackup(req) });
+    }
+    if (isServer) return fail(res, 403, "Not allowed");
+
     if (req.method === "GET" && route === "/videos") {
       const [files, d] = await Promise.all([listVideos(url.searchParams.get("refresh") === "1"), disk()]);
       return send(res, 200, { status: "ok", data: { files, disk: d, totalBytes: files.reduce((s, f) => s + f.size, 0) } });
@@ -373,13 +493,19 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { status: "ok", data: { path: await restore(restoreMatch[1]) } });
     }
     if (req.method === "POST" && route === "/uploads") {
-      const { name, size } = await readJson(req);
+      const { name, size, path: wanted } = await readJson(req);
       if (!VIDEO.test(String(name || ""))) return fail(res, 400, "Upload an .mp4, .mov, .m4v or .webm video");
       if (!(size > 0 && size <= MAX_UPLOAD)) return fail(res, 400, "Videos can be up to 6 GB");
+      let target = null;
+      if (wanted) {
+        const { rel, abs } = safeRel(wanted);
+        if (await exists(abs)) return fail(res, 409, "That video is already on the server");
+        target = rel;
+      }
       const d = await disk();
       if (d && d.available - size < 2 * 1024 ** 3) return fail(res, 507, "Not enough space on the server - delete unused videos first");
       const id = crypto.randomBytes(12).toString("hex");
-      uploads.set(id, { name: String(name), size: Number(size), received: 0, by: who });
+      uploads.set(id, { name: String(name), size: Number(size), received: 0, by: who, path: target });
       await fsp.writeFile(path.join(TMP, id), "");
       return send(res, 201, { status: "ok", data: { id, received: 0, chunkSize: 8 * 1024 * 1024 } });
     }
