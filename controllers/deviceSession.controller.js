@@ -8,9 +8,12 @@
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
 const sessions = require("../utils/deviceSessions");
+const { repairPhoto } = require("./avatar.controller");
 const { ADMIN_ROLES } = require("../middleware/auth");
 
 exports.Claim = catchAsync(async (req, res, next) => {
+  // The app claims every time it opens: a good moment to fix an old photo link.
+  repairPhoto(req.uid).catch((e) => console.error("Photo link repair failed:", e.message));
   if (ADMIN_ROLES.includes(req.role)) {
     return res.status(200).json({ status: "ok", message: "Staff accounts can use several devices", data: { exempt: true } });
   }

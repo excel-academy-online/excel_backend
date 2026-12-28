@@ -19,6 +19,7 @@
  * The buyer is always the verified token's uid/email, and the price is always
  * recomputed from Firestore - nothing the client sends is trusted.
  */
+const { publicBase } = require("../utils/publicUrl");
 const crypto = require("crypto");
 const axios = require("axios");
 const { db } = require("../firebaseadminvar");
@@ -48,14 +49,8 @@ function requestedCourseIds(body = {}) {
   return [...new Set((Array.isArray(raw) ? raw : [raw]).map(String).filter(Boolean))];
 }
 
-/**
- * This API's public origin, for Paystack's redirect. PUBLIC_BASE_URL wins when
- * set; otherwise it is derived from the request (trust proxy is on, so the
- * scheme is the one the client actually used).
- */
-const callbackBase = (req) =>
-  (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "") ||
-  (typeof req.get === "function" && req.get("host") ? `${req.protocol}://${req.get("host")}` : "");
+/** Where Paystack sends app buyers back to; must not be the blocked address. */
+const callbackBase = publicBase;
 
 /** A website page to return to after Paystack, if it is on our own site. */
 const WEB_ORIGINS = [

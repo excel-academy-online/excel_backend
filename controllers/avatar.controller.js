@@ -12,6 +12,7 @@
 const { db, admin } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
+const { publicBase, reachable } = require("../utils/publicUrl");
 
 const MAX_BYTES = 300 * 1024;
 
@@ -22,8 +23,6 @@ function sniff(buf) {
   return null;
 }
 
-const baseUrl = (req) =>
-  (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
 
 /** POST /api/students/photo { image: base64 } - set your own profile photo. */
 exports.UploadPhoto = catchAsync(async (req, res) => {
@@ -38,7 +37,7 @@ exports.UploadPhoto = catchAsync(async (req, res) => {
   const updatedAt = new Date().toISOString();
   await db.collection("avatars").doc(req.uid).set({ data: buf.toString("base64"), type, updatedAt });
   // The version in the URL makes phones and browsers fetch the new photo.
-  const url = `${baseUrl(req)}/api/students/photo/${encodeURIComponent(req.uid)}?v=${Date.parse(updatedAt)}`;
+  const url = `${publicBase(req)}/api/students/photo/${encodeURIComponent(req.uid)}?v=${Date.parse(updatedAt)}`;
   await db.collection("users").doc(req.uid).set({ dp: url, updatedAt }, { merge: true });
   try {
     await admin.auth().updateUser(req.uid, { photoURL: url });
@@ -47,6 +46,21 @@ exports.UploadPhoto = catchAsync(async (req, res) => {
   }
   res.status(200).json({ status: "ok", message: "Photo updated", data: { url } });
 });
+
+/**
+ * The app reads `dp` straight from the database, so a photo saved on the old
+ * address has to be corrected there. Runs when a student opens the app.
+ */
+exports.repairPhoto = async (uid) => {
+  const ref = db.collection("users").doc(uid);
+  const snap = await ref.get();
+  const dp = snap.exists ? snap.data().dp : null;
+  const url = reachable(dp);
+  if (!url || url === dp) return false;
+  await ref.set({ dp: url }, { merge: true });
+  await admin.auth().updateUser(uid, { photoURL: url }).catch(() => {});
+  return true;
+};
 
 /** GET /api/students/photo/:uid - the image itself (public, like any avatar). */
 exports.GetPhoto = catchAsync(async (req, res, next) => {

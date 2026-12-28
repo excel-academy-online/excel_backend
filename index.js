@@ -53,6 +53,7 @@ process.on("uncaughtException", (err) => {
 app.set("trust proxy", 1);
 
 app.use(helmet());
+app.set("json replacer", require("./utils/publicUrl").jsonReplacer);
 
 // An allowlist rather than a wildcard: credentials cannot be sent to `*`, and
 // cookie-based sessions would otherwise be readable by any origin.

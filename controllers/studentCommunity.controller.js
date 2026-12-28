@@ -288,6 +288,8 @@ exports.GetMedia = catchAsync(async (req, res, next) => {
   const m = snap.data();
   res.set("Content-Type", m.type);
   res.set("Cache-Control", "public, max-age=31536000, immutable");
+  // The dashboards are on other addresses; helmet's default blocks them.
+  res.set("Cross-Origin-Resource-Policy", "cross-origin");
   if (m.type === "application/pdf") {
     res.set("Content-Disposition", `inline; filename="${(m.name || "document.pdf").replace(/"/g, "")}"`);
   }

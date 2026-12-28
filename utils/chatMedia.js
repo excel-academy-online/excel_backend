@@ -7,11 +7,10 @@
 const crypto = require("crypto");
 const { db } = require("../firebaseadminvar");
 const AppError = require("./errors/AppError");
+const { publicBase } = require("./publicUrl");
 
 const MAX_MEDIA_BYTES = 700 * 1024;
 
-const baseUrl = (req) =>
-  (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
 
 /** The real type from the file's first bytes; the sender's word isn't trusted. */
 function sniff(buf) {
@@ -45,7 +44,7 @@ async function saveAttachment(req, media, extra = {}) {
     ...extra,
   });
   return {
-    url: `${baseUrl(req)}/api/community/media/${id}`,
+    url: `${publicBase(req)}/api/community/media/${id}`,
     kind: media.type === "application/pdf" ? "pdf" : "image",
     name: media.name,
     size: media.buf.length,
