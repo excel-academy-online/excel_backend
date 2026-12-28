@@ -103,7 +103,13 @@ function shuffle(a) {
   return arr;
 }
 
+/** A programme's questions, read once an hour rather than for every game. */
 async function pickQuestions(program, count) {
+  const key = `questions:${String(program || "").trim().toUpperCase()}`;
+  return shuffle(await require("../utils/readCache").remember(key, 60 * 60 * 1000, () => questionsFor(program))).slice(0, count);
+}
+
+async function questionsFor(program) {
   const ids = await programIds(program);
   const docs = new Map();
   for (let i = 0; i < ids.length; i += 10) {
@@ -115,11 +121,10 @@ async function pickQuestions(program, count) {
     const snap = await db.collection("gamification").where("program_code", "==", code).get();
     snap.docs.forEach((d) => docs.set(d.id, d));
   }
-  const questions = [...docs.values()]
+  return [...docs.values()]
     .filter((d) => Number(d.data().status) === 1)
     .map(shapeQuestion)
     .filter(Boolean);
-  return shuffle(questions).slice(0, count);
 }
 
 const clampCount = (n) => Math.min(MAX_COUNT, Math.max(1, Number(n) || DEFAULT_COUNT));

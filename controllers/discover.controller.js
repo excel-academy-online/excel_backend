@@ -8,10 +8,9 @@
  *   recommended  signed in: courses in the programmes the student already
  *                studies that they don't own yet; otherwise most enrolled
  */
-const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 
-const TTL_MS = 10 * 60 * 1000;
+const TTL_MS = 60 * 60 * 1000;
 const LIMIT = 10;
 const DAY = 24 * 60 * 60 * 1000;
 let cache = null;
@@ -27,10 +26,10 @@ const when = (c) => {
 async function load() {
   if (cache && Date.now() - cache.at < TTL_MS) return cache;
   const [courseSnap, enrolSnap] = await Promise.all([
-    db.collection("courses").get(),
-    db.collection("enrollments").get(),
+    require("../utils/bigLists").courseDocs(),
+    require("../utils/bigLists").enrolmentDocs(),
   ]);
-  const courses = courseSnap.docs
+  const courses = courseSnap
     .map((d) => ({ id: d.id, ...d.data() }))
     .filter((c) => Number(c.status) === 1);
   const live = new Set(courses.map((c) => c.id));
@@ -38,7 +37,7 @@ async function load() {
   const recent = {};
   const total = {};
   const since = Date.now() - 30 * DAY;
-  const enrolments = enrolSnap.docs.map((d) => d.data());
+  const enrolments = enrolSnap.map((d) => d.data());
   for (const e of enrolments) {
     if (!live.has(e.course_id)) continue;
     total[e.course_id] = (total[e.course_id] || 0) + 1;
@@ -50,7 +49,7 @@ async function load() {
     .map((c) => c.id);
   const newest = [...courses].sort((a, b) => when(b) - when(a)).map((c) => c.id);
 
-  cache = { at: Date.now(), courses, enrolments, byPopularity, newest, total };
+  cache = { at: Date.now(), courses, byPopularity, newest, total };
   return cache;
 }
 
@@ -59,7 +58,7 @@ exports.CourseSections = catchAsync(async (req, res) => {
   let recommended = data.byPopularity;
 
   if (req.uid) {
-    const owned = new Set(data.enrolments.filter((e) => e.student_id === req.uid).map((e) => e.course_id));
+    const owned = new Set(await require("../utils/ownership").ownedCourseIds(req.uid));
     const programs = new Set(
       data.courses.filter((c) => owned.has(c.id)).map((c) => c.programId || c.program_id || c.level).filter(Boolean)
     );

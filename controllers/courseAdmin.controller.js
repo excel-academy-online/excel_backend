@@ -14,7 +14,8 @@
 const { db } = require("../firebaseadminvar");
 const AppError = require("../utils/errors/AppError");
 const catchAsync = require("../utils/errors/catchAsync");
-const { PROGRAMMES, CODES, programmeOf, refreshProgrammes } = require("../utils/programmes");
+const { kindOf } = require("../utils/lessonMedia");
+const { PROGRAMMES, CODES, programmeOf, refreshProgrammes, freshProgrammes } = require("../utils/programmes");
 
 /** Is it a picture phones and browsers can show? Judged by its first bytes. */
 const isPicture = (b) =>
@@ -28,7 +29,7 @@ const cleanLevels = (levels) => [...new Set((Array.isArray(levels) ? levels : []
 
 /** GET /api/course/programmes/public - the list the app and website read. */
 exports.PublicProgrammes = catchAsync(async (req, res) => {
-  await refreshProgrammes();
+  await freshProgrammes();
   res.status(200).json({ status: "ok", message: "Programmes", data: PROGRAMMES.filter((p) => p.configured) });
 });
 
@@ -53,7 +54,7 @@ exports.EditProgramme = catchAsync(async (req, res, next) => {
   if (!current) return next(new AppError("Programme not found", 404));
   const b = req.body || {};
   const levels = b.levels === undefined ? current.levels : cleanLevels(b.levels);
-  const courses = await db.collection("courses").get();
+  const courses = { docs: await require("../utils/bigLists").courseDocs() };
   const stranded = new Set();
   for (const d of courses.docs) {
     const c = { id: d.id, ...d.data() };
@@ -70,8 +71,8 @@ exports.EditProgramme = catchAsync(async (req, res, next) => {
 
 /** GET /api/course/programmes */
 exports.ListProgrammes = catchAsync(async (req, res) => {
-  await refreshProgrammes();
-  const snap = await db.collection("courses").get();
+  await freshProgrammes();
+  const snap = { docs: await require("../utils/bigLists").courseDocs() };
   const stats = Object.fromEntries(PROGRAMMES.map((p) => [p.code, { courses: 0, live: 0, levels: {} }]));
   const courseProgramme = {};
   let unassigned = 0;
@@ -138,6 +139,45 @@ exports.Reorder = catchAsync(async (req, res, next) => {
   }
   await ref.update({ lesson: next_ });
   res.status(200).json({ status: "ok", message: "Order saved", data: {} });
+});
+
+/**
+ * DELETE /api/course/:courseId/materials { sessionId, contentId, url }
+ * Takes one PDF, Office file, picture or audio off a course. Never a video.
+ */
+exports.RemoveMaterial = catchAsync(async (req, res, next) => {
+  const { sessionId, contentId, url } = req.body || {};
+  if (!sessionId || !contentId || !url) return next(new AppError("Say which file to delete", 400));
+  const ref = db.collection("courses").doc(String(req.params.courseId));
+  const linkOf = (m) => m && (m.url || m.image);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new AppError("Course not found", 404);
+    let gone = false;
+    const lesson = (snap.data().lesson || []).map((l) => {
+      if (String(l.session_id ?? l.id ?? "") !== String(sessionId)) return l;
+      const content = (l.content || []).flatMap((c) => {
+        const at = gone || String(c.id) !== String(contentId) ? -1 : (c.medias || []).findIndex((m) => linkOf(m) === url);
+        if (at < 0) return [c];
+        if (kindOf(c.medias[at]) === "video") throw new AppError("That is a video, not a course material", 400);
+        gone = true;
+        const medias = c.medias.filter((_, i) => i !== at);
+        // An item that was only this file goes too; otherwise it would look like a lesson with no video.
+        return medias.length ? [{ ...c, medias }] : [];
+      });
+      return { ...l, content };
+    });
+    if (!gone) throw new AppError("That file is no longer on the course", 404);
+    tx.set(ref, { lesson }, { merge: true });
+  });
+  require("./course.controller")._resetCatalogueCache();
+  // The same file can be on two courses (a full course and its revision copy).
+  const used = (await require("../utils/bigLists").courseDocs()).some((d) => JSON.stringify(d.data().lesson || []).includes(JSON.stringify(url)));
+  if (!used) {
+    const store = require("../utils/adminStorage");
+    await store.deleteObject(store.ref(store.getStorage(), url));
+  }
+  res.status(200).json({ status: "ok", message: "File deleted", data: {} });
 });
 
 /** PATCH /api/course/:courseId/edit  { title?, description?, price?, cancelPrice?, program?, level?, package?, status?, isFree? } */

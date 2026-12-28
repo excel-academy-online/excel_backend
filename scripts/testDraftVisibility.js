@@ -12,7 +12,7 @@ const load = Module._load;
 Module._load = function (req, ...rest) {
   if (/firebaseadminvar$/.test(req)) return { db: { collection: () => ({ get: async () => (reads++, snap()), doc: () => ({ get: async () => ({ exists: false }) }) }) } };
   if (/adminFirestore$/.test(req)) return { getFirestore: () => ({}), collection: () => ({}), query: () => ({}), where: () => ({}), getDocs: async () => snap() };
-  if (/courseRepository$/.test(req)) return { source: "firestore", findById: async (id) => rows[id] && { _id: id, id, ...rows[id] } };
+  if (/courseRepository$/.test(req)) return { source: "firestore", _toApiShape: (d) => ({ _id: d.id, ...d.data() }), findById: async (id) => rows[id] && { _id: id, id, ...rows[id] } };
   if (/ownership$/.test(req)) return { ownsCourse: async (uid) => uid === "owner", ownedCourseIds: async () => [] };
   if (/discover\.controller$/.test(req)) return { _resetCache() {} };
   if (/encryptVideo$|decryptVideo$|\.model$|\.schema$/.test(req)) return {};

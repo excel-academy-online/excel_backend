@@ -194,10 +194,9 @@ const publicCourses = (list) =>
 async function getCourseFunction(next) {
   if (dashCoursesCache && Date.now() - dashCoursesCache.at < 30 * 1000) return dashCoursesCache.data;
   try {
-    const { db } = require("../firebaseadminvar");
-    const snapshot = await db.collection("courses").get();
+    const snapshot = await require("../utils/bigLists").courseDocs();
 
-    if (snapshot.empty) {
+    if (!snapshot.length) {
       return false; // Return false if no documents are found
     }
 
@@ -1835,7 +1834,9 @@ module.exports.GetCourseDetails = catchAsync(async (req, res, next) => {
 
   // console.log(findCourseById)
 
-  const findCourseById = await courseRepo.findById(courseId);
+  const findCourseById =
+    (courseRepo.source === "firestore" && (await allCoursesCached()).find((c) => String(c._id) === String(courseId))) ||
+    (await courseRepo.findById(courseId));
 
   if (!findCourseById) {
     return next(
@@ -1899,13 +1900,18 @@ const CATALOGUE_TTL_MS = 15 * 60 * 1000;
 let catalogueCache = null;
 async function allCoursesCached() {
   if (catalogueCache && Date.now() - catalogueCache.at < CATALOGUE_TTL_MS) return catalogueCache.data;
-  const data = await courseRepo.findAll();
+  // Shares one copy with the other lists, and if Firestore can't answer the
+  // last good copy is shown instead of an empty shop.
+  const data = courseRepo.source === "firestore"
+    ? (await require("../utils/bigLists").courseDocs()).map(courseRepo._toApiShape)
+    : await courseRepo.findAll();
   catalogueCache = { at: Date.now(), data };
   return data;
 }
 module.exports._resetCatalogueCache = () => {
   catalogueCache = null;
   dashCoursesCache = null;
+  require("../utils/bigLists").forgetCourses();
   // "Popular / new" lists are built from the same courses.
   require("./discover.controller")._resetCache();
 };

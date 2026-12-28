@@ -87,6 +87,7 @@ router.post("/programmes", ...requireAdmin, courseAdmin.AddProgramme);
 router.patch("/programmes/:code", ...requireAdmin, courseAdmin.EditProgramme);
 router.patch("/:courseId/edit", ...requireAdmin, upload.single("image"), courseAdmin.UpdateCourse);
 router.patch("/:courseId/reorder", ...requireAdmin, courseAdmin.Reorder);
+router.delete("/:courseId/materials", ...requireAdmin, courseAdmin.RemoveMaterial);
 
 // Course reviews: anyone reads, enrolled students write their own.
 const reviews = require("../controllers/review.controller");

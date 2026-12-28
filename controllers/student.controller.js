@@ -255,16 +255,17 @@ module.exports.getStudentDetail = catchAsync(async (req, res, next) => {
 // have none), so the list showed a fraction of them. A student is anyone who
 // isn't staff. Admin SDK, cached briefly: the dashboard asks several times.
 let studentsCache = null;
-module.exports.clearStudentsCache = () => { studentsCache = null; };
+module.exports.clearStudentsCache = () => { studentsCache = null; require("../utils/bigLists").forgetPeople(); };
 
 module.exports.GetAllStudents = catchAsync(async (req, res) => {
-  const { db, admin } = require("../firebaseadminvar");
+  const { admin } = require("../firebaseadminvar");
   if (!studentsCache || Date.now() - studentsCache.at > 30 * 1000) {
-    const [snap, enrolSnap] = await Promise.all([db.collection("users").get(), db.collection("enrollments").get()]);
+    const lists = require("../utils/bigLists");
+    const [people, enrolments] = await Promise.all([lists.userDocs(), lists.enrolmentDocs()]);
     // Enrolments live in their own collection; the old per-user
     // `enrolledCourses` field is empty for everyone who enrolled since.
     const byStudent = {};
-    enrolSnap.docs.forEach((d) => {
+    enrolments.forEach((d) => {
       const e = d.data();
       (byStudent[e.student_id] = byStudent[e.student_id] || []).push(e.course_id);
     });
@@ -274,7 +275,7 @@ module.exports.GetAllStudents = catchAsync(async (req, res) => {
     // sign-up date; fill the gaps from it. Records whose sign-in account was
     // deleted and that hold nothing are left out.
     const auth = {};
-    const missing = snap.docs.filter((d) => {
+    const missing = people.filter((d) => {
       const u = d.data();
       return !(u.name || u.username) || !u.email || !(u.dateCreated || u.datecreated);
     });
@@ -285,7 +286,7 @@ module.exports.GetAllStudents = catchAsync(async (req, res) => {
     const missingIds = new Set(missing.map((d) => d.id));
     studentsCache = {
       at: Date.now(),
-      docs: snap.docs
+      docs: people
         .filter((d) => !(missingIds.has(d.id) && !auth[d.id] && !d.data().name && !d.data().email))
         .map((d) => {
           const u = d.data();

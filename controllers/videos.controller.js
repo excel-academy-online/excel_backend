@@ -28,9 +28,9 @@ exports.Usage = catchAsync(async (req, res) => {
   if (cache && Date.now() - cache.at < 60 * 1000 && req.query.refresh !== "1") {
     return res.status(200).json({ status: "ok", message: "Video usage", data: cache.data });
   }
-  const snap = await db.collection("courses").get();
+  const docs = await require("../utils/bigLists").courseDocs();
   const usage = {};
-  for (const d of snap.docs) {
+  for (const d of docs) {
     const c = d.data();
     const courseTitle = c.title || d.id;
     const status = Number(c.status) === 1 ? "published" : "hidden";

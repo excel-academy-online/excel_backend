@@ -271,7 +271,9 @@ module.exports.AddAnnouncement = catchAsync(async (req, res, next) => {
   }
 });
 module.exports.EditAnnouncement = catchAsync(async (req, res, next) => {
-  const { id, type, description = "", uid, title } = req.body;
+  const { id, type, description = "", title } = req.body;
+  // The dashboard sends user_id here, as it does when adding one.
+  const uid = req.body.uid || req.body.user_id;
 
   if (!id || !uid || !type || !description || !title) {
     return next(new AppError("All fields are required", 403));

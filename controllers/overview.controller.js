@@ -15,9 +15,9 @@ exports.Overview = catchAsync(async (req, res) => {
   const [liveCourses, students, enrolments, questions, games, openChats, orders, payouts] = await Promise.all([
     // Programmes are the ones the app shows (ICAN, ACCA...) that have a
     // published course - not the old programs collection.
-    db.collection("courses").where("status", "==", 1).get(),
+    require("../utils/bigLists").courseDocs().then((d) => d.filter((x) => x.data().status === 1)),
     // Students only: staff accounts are users too.
-    db.collection("users").get().then((s) => s.docs.filter((d) => d.data().type !== "admin" && d.data().admin !== true).length),
+    require("../utils/bigLists").userDocs().then((docs) => docs.filter((d) => d.data().type !== "admin" && d.data().admin !== true).length),
     count(db.collection("enrollments")),
     count(db.collection("gamification").where("status", "==", 1)),
     count(db.collection("quizResults")),
@@ -26,8 +26,8 @@ exports.Overview = catchAsync(async (req, res) => {
     db.collection("payouts").where("status", "==", "pending").get(),
   ]);
 
-  const courses = liveCourses.size;
-  const programs = new Set(liveCourses.docs.map((d) => programmeOf({ id: d.id, ...d.data() })).filter(Boolean)).size;
+  const courses = liveCourses.length;
+  const programs = new Set(liveCourses.map((d) => programmeOf({ id: d.id, ...d.data() })).filter(Boolean)).size;
 
   // Revenue by month for the last 12 months (NGN), oldest first.
   const byMonth = {};

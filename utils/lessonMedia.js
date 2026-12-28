@@ -2,6 +2,8 @@ const EXTENSIONS = {
   video: /\.(mp4|m4v|mov|webm)$/i,
   pdf: /\.pdf$/i,
   doc: /\.docx?$/i,
+  slides: /\.pptx?$/i,
+  sheet: /\.xlsx?$/i,
   image: /\.(jpe?g|png|webp|gif)$/i,
   audio: /\.mp3$/i,
 };
@@ -13,7 +15,7 @@ function kindOf(m) {
   return known || (["video", "pdf", "doc", "image"].includes(m.type) ? m.type : "file");
 }
 
-/** Everything in a lesson item students read rather than watch: PDFs, Word files, pictures, audio. */
+/** Everything in a lesson item students read rather than watch: PDFs, Office files, pictures, audio. */
 function lessonFiles(item) {
   return ((item && item.medias) || [])
     .filter((m) => m && (m.url || m.image) && kindOf(m) !== "video")
@@ -34,4 +36,4 @@ function lessonVideo(item) {
   return null;
 }
 
-module.exports = { lessonVideo, lessonFiles };
+module.exports = { lessonVideo, lessonFiles, kindOf };

@@ -19,12 +19,10 @@ module.exports.MyCourses = catchAsync(async (req, res) => {
   const byCourse = new Map(enrolments.map((e) => [String(e.course_id), e]));
   const ids = [...byCourse.keys()];
 
-  const docs = ids.length
-    ? await db.getAll(...ids.map((id) => db.collection("courses").doc(id)))
-    : [];
+  const wanted = new Set(ids);
+  const docs = ids.length ? (await require("../utils/bigLists").courseDocs()).filter((d) => wanted.has(d.id)) : [];
 
   const courses = docs
-    .filter((d) => d.exists)
     .map((d) => {
       const e = byCourse.get(d.id);
       // Computed from the watched videos every time, so it can't go stale.

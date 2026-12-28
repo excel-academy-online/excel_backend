@@ -38,7 +38,7 @@ const MAX_CHUNK = 16 * 1024 * 1024;
 // Images and documents (course covers, PDFs, certificates...) - replaces Firebase Storage.
 const FILES_DIR = "app-files";
 const MAX_FILE = 50 * 1024 * 1024;
-const FILE_TYPES = /\.(jpe?g|png|webp|gif|pdf|docx?|mp3)$/i;
+const FILE_TYPES = /\.(jpe?g|png|webp|gif|pdf|docx?|pptx?|xlsx?|mp3)$/i;
 // Nightly database backups from the backend: outside the website, 30 days kept.
 const BACKUP_DIR = process.env.BACKUP_DIR || "/srv/excel/backups";
 const BACKUP_DAYS = 30;
@@ -316,7 +316,7 @@ async function finishUpload(id) {
 function saveFile(req, folder, name, who) {
   return new Promise(async (resolve, reject) => {
     try {
-      if (!FILE_TYPES.test(name)) return reject(new Error("only images, PDF, Word or MP3 files"));
+      if (!FILE_TYPES.test(name)) return reject(new Error("only images, PDF, Word, PowerPoint, Excel or MP3 files"));
       const len = Number(req.headers["content-length"] || 0);
       if (!len || len > MAX_FILE) return reject(new Error("files can be up to 50 MB"));
       const dir = String(folder || "misc").replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 40) || "misc";

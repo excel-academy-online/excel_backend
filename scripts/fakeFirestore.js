@@ -38,6 +38,7 @@ function docRef(colPath, id) {
     id,
     async get() { return snapOf(colPath, id, colOf(colPath)[id]); },
     async set(data, opts) { const c = colOf(colPath); c[id] = opts && opts.merge ? deepMerge(c[id], data) : JSON.parse(JSON.stringify(data)); },
+    async update(data) { const c = colOf(colPath); if (!c[id]) throw new Error("no document"); c[id] = { ...c[id], ...JSON.parse(JSON.stringify(data)) }; },
     async delete() { delete colOf(colPath)[id]; },
     collection: (sub) => collection(`${colPath}/${id}/${sub}`),
   };

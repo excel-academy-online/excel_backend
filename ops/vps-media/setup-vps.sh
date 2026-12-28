@@ -149,7 +149,7 @@ server {
     add_header X-Content-Type-Options nosniff always;
 
     # Files only: nothing on this server ever runs from the uploads folder.
-    location ~* ^/wp-content/uploads/(?<file>.+\.(mp4|m4v|mov|webm|jpe?g|png|webp|gif|pdf|docx?|mp3))\$ {
+    location ~* ^/wp-content/uploads/(?<file>.+\.(mp4|m4v|mov|webm|jpe?g|png|webp|gif|pdf|docx?|pptx?|xlsx?|mp3))\$ {
         root /;
         try_files $ROOT/uploads/\$file =404;
         limit_except GET { deny all; }

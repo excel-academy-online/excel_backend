@@ -108,6 +108,20 @@ app.use(["/api/course", "/api/dashboard", "/api/videos", "/api/create-course", "
   next();
 });
 
+// The shared student and enrolment lists: a change made by staff shows at once,
+// a student's own (a purchase, a new account) within five minutes.
+app.use("/api", (req, res, next) => {
+  if (req.method !== "GET") {
+    res.on("finish", () => {
+      if (res.statusCode < 400 && ["admin", "superadmin"].includes(req.role) && !/chat|session|recovery|notifications/.test(req.originalUrl)) {
+        require("./controllers/student.controller").clearStudentsCache();
+      }
+      if (res.statusCode < 400 && req.originalUrl.startsWith("/api/gamification")) require("./utils/readCache").forget("questions:");
+    });
+  }
+  next();
+});
+
 app.use("/api", videoRouter);
 app.use("/api/auth", userRouter);
 app.use("/api/admin", adminRouter);
@@ -150,9 +164,9 @@ const Port = process.env.PORT || 7070;
 
 let server;
 // Staff-made programmes, loaded for the whole process and kept fresh across instances.
-const { refreshProgrammes } = require("./utils/programmes");
+const { refreshProgrammes, freshProgrammes } = require("./utils/programmes");
 refreshProgrammes().catch((e) => console.error("Programmes:", e.message));
-setInterval(() => refreshProgrammes().catch(() => {}), 60 * 1000).unref();
+setInterval(() => freshProgrammes().catch(() => {}), 15 * 60 * 1000).unref();
 const { syncAdminPassword } = require("./utils/syncAdminPassword");
 syncAdminPassword();
 

@@ -15,6 +15,8 @@ const { db, admin, auth } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
 
+const { remember, forget } = require("../utils/readCache");
+const CHAT_TTL = 10 * 60 * 1000; // open chats ask every few seconds
 const THREADS = "adminThreads";
 const MAX_BODY = 4000;
 const ADMIN_ROLES = ["admin", "superadmin"];
@@ -80,10 +82,10 @@ exports.ListAdmins = catchAsync(async (req, res) => {
  * An admin sees everyone who messaged them; a student sees their threads with admins.
  */
 exports.ListThreads = catchAsync(async (req, res) => {
-  const [asAdmin, asStudent] = await Promise.all([
+  const [asAdmin, asStudent] = await remember(`threads:${req.uid}:`, CHAT_TTL, () => Promise.all([
     db.collection(THREADS).where("adminUid", "==", req.uid).get(),
     db.collection(THREADS).where("studentUid", "==", req.uid).get(),
-  ]);
+  ]));
   const data = [...asAdmin.docs, ...asStudent.docs]
     .map((d) => shapeThread(d, req.uid))
     .sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
@@ -94,6 +96,9 @@ exports.ListThreads = catchAsync(async (req, res) => {
   });
 });
 
+const threadOf = (ref) => remember(`thread:${ref.id}:info`, CHAT_TTL, () => ref.get());
+const changed = (t) => { forget(`thread:${t.ref.id}:`); forget(`threads:${t.adminUid}:`); forget(`threads:${t.studentUid}:`); };
+
 /** Resolves the thread from the URL's "other person" and checks the caller is in it. */
 async function resolve(req) {
   const other = String(req.params.withUid);
@@ -103,7 +108,7 @@ async function resolve(req) {
   // by the student, so it's the student->admin order.
   const mineAsAdmin = db.collection(THREADS).doc(threadId(req.uid, other));
   const mineAsStudent = db.collection(THREADS).doc(threadId(other, req.uid));
-  const [a, s] = await Promise.all([mineAsAdmin.get(), mineAsStudent.get()]);
+  const [a, s] = await Promise.all([threadOf(mineAsAdmin), threadOf(mineAsStudent)]);
   if (a.exists && ADMIN_ROLES.includes(req.role)) return { ref: mineAsAdmin, snap: a, iAmAdmin: true, adminUid: req.uid, studentUid: other };
   if (s.exists) return { ref: mineAsStudent, snap: s, iAmAdmin: false, adminUid: other, studentUid: req.uid };
   return { ref: mineAsStudent, snap: s, iAmAdmin: false, adminUid: other, studentUid: req.uid, isNew: true };
@@ -113,7 +118,8 @@ async function resolve(req) {
 exports.ListMessages = catchAsync(async (req, res) => {
   const t = await resolve(req);
   if (t.isNew) return res.status(200).json({ status: "ok", message: "No messages yet", data: { messages: [] } });
-  const snap = await t.ref.collection("messages").orderBy("sentAt", "desc").limit(Math.min(Number(req.query.limit) || 100, 300)).get();
+  const size = Math.min(Number(req.query.limit) || 100, 300);
+  const snap = await remember(`thread:${t.ref.id}:messages:${size}`, CHAT_TTL, () => t.ref.collection("messages").orderBy("sentAt", "desc").limit(size).get());
   const messages = snap.docs
     .map((d) => {
       const m = d.data();
@@ -167,6 +173,7 @@ exports.Send = catchAsync(async (req, res) => {
   batch.set(msgRef, { body, senderUid: req.uid, senderName: me.name, sentAt: now });
   batch.set(t.ref, patch, { merge: true });
   await batch.commit();
+  changed(t);
 
   // Push to the other person.
   const to = t.iAmAdmin ? t.studentUid : t.adminUid;
@@ -186,6 +193,10 @@ exports.Send = catchAsync(async (req, res) => {
 /** PATCH /api/admin-chat/threads/:withUid/read - clear my unread count. */
 exports.MarkRead = catchAsync(async (req, res) => {
   const t = await resolve(req);
-  if (!t.isNew) await t.ref.set({ [t.iAmAdmin ? "unreadForAdmin" : "unreadForStudent"]: 0 }, { merge: true });
+  const field = t.iAmAdmin ? "unreadForAdmin" : "unreadForStudent";
+  if (!t.isNew && t.snap.data()[field] !== 0) {
+    await t.ref.set({ [field]: 0 }, { merge: true });
+    changed(t);
+  }
   res.status(200).json({ status: "ok", message: "Read", data: {} });
 });

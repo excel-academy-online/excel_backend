@@ -47,11 +47,15 @@ const platform = (alerts) => ({
   android: { priority: "high", notification: { channelId: channelFor(alerts) } },
   ...(alerts.sound ? { apns: { payload: { aps: { sound: "default" } } } } : {}),
 });
+const { remember, forget } = require("../utils/readCache");
+const NEWS_TTL = 15 * 60 * 1000;
 const LIST_LIMIT = 50;
 const MAX_TOKENS = 10;
 
 const now = () => new Date().toISOString();
 const profile = (uid) => db.collection("studentProfiles").doc(uid);
+const latestBroadcasts = () =>
+  remember("broadcasts:", NEWS_TTL, () => db.collection("broadcasts").orderBy("createdAt", "desc").limit(LIST_LIMIT).get());
 const itemsOf = (uid) => db.collection("notifications").doc(uid).collection("items");
 
 const clean = (n) => ({
@@ -92,6 +96,7 @@ async function notify(uid, n) {
   const item = { ...clean(n), read: false, createdAt: now() };
   try {
     const ref = await itemsOf(uid).add(item);
+    forget(`notes:${uid}:`);
     await pushToUser(uid, item, n.kind).catch((e) => console.error("Push failed for", uid, e.message));
     return ref.id;
   } catch (err) {
@@ -105,6 +110,7 @@ async function broadcast(n) {
   const item = { ...clean({ type: "news", ...n }), createdAt: now() };
   try {
     const ref = await db.collection("broadcasts").add(item);
+    forget("broadcasts:");
     await Promise.all(TOPICS.map((t) =>
       messaging()
         .send({ topic: t.topic, notification: { title: item.title, body: item.body }, data: { ...item.data, type: item.type }, ...platform(t) })
@@ -168,8 +174,8 @@ exports.RemoveToken = catchAsync(async (req, res) => {
  */
 exports.ListNotifications = catchAsync(async (req, res) => {
   const [mine, broadcasts, prof, user] = await Promise.all([
-    itemsOf(req.uid).orderBy("createdAt", "desc").limit(LIST_LIMIT).get(),
-    db.collection("broadcasts").orderBy("createdAt", "desc").limit(LIST_LIMIT).get(),
+    remember(`notes:${req.uid}:`, NEWS_TTL, () => itemsOf(req.uid).orderBy("createdAt", "desc").limit(LIST_LIMIT).get()),
+    latestBroadcasts(),
     profile(req.uid).get(),
     admin.auth().getUser(req.uid).catch(() => null),
   ]);
@@ -202,6 +208,7 @@ exports.MarkAllRead = catchAsync(async (req, res) => {
   unread.docs.forEach((d) => batch.set(d.ref, { read: true }, { merge: true }));
   batch.set(profile(req.uid), { notificationsSeenAt: now() }, { merge: true });
   await batch.commit();
+  forget(`notes:${req.uid}:`);
   res.status(200).json({ status: "ok", message: "All caught up", data: { unread: 0 } });
 });
 
@@ -227,7 +234,7 @@ exports.AdminSend = catchAsync(async (req, res) => {
 
 /** GET /api/notifications/broadcasts - staff: the latest broadcasts, newest first. */
 exports.AdminListBroadcasts = catchAsync(async (req, res) => {
-  const snap = await db.collection("broadcasts").orderBy("createdAt", "desc").limit(50).get();
+  const snap = await latestBroadcasts();
   res.status(200).json({
     status: "ok",
     message: "Broadcasts fetched",

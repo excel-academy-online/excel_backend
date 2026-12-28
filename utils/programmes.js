@@ -46,9 +46,17 @@ async function refreshProgrammes() {
   for (const [code, c] of Object.entries(config)) {
     if (!BUILT_IN.some((p) => p.code === code)) merged.push({ code, label: c.label || code, levels: c.levels || [], configured: true, custom: true });
   }
+  loadedAt = Date.now();
   PROGRAMMES.splice(0, PROGRAMMES.length, ...merged);
   CODES.clear();
   merged.forEach((p) => CODES.add(p.code));
+}
+let loadedAt = 0;
+/** Read again only every 15 minutes (adding or editing one reads at once). */
+async function freshProgrammes() {
+  if (Date.now() - loadedAt < 15 * 60 * 1000) return;
+  // With the list already in memory, a failed read isn't worth an error page.
+  await refreshProgrammes().catch((e) => { if (!loadedAt) throw e; });
 }
 const ICAN_PROGRAM_ID = "R24tuQ4ycfBXOFaZHKjI";
 
@@ -66,4 +74,4 @@ function programFromTitle(course) {
 /** The programme the app lists a course under ("" = none). */
 const programmeOf = (course) => (CODES.has(course.program) ? course.program : programFromTitle(course));
 
-module.exports = { PROGRAMMES, CODES, programFromTitle, programmeOf, refreshProgrammes };
+module.exports = { PROGRAMMES, CODES, programFromTitle, programmeOf, refreshProgrammes, freshProgrammes };

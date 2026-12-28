@@ -23,6 +23,10 @@ const { readAttachment, saveAttachment } = require("../utils/chatMedia");
 const { alertStaff } = require("../utils/staffAlerts");
 
 const ADMIN_ROLES = ["admin", "superadmin"];
+const { remember, forget } = require("../utils/readCache");
+// An open chat asks every few seconds; without this each ask cost 50 reads.
+const CHAT_TTL = 10 * 60 * 1000;
+const changed = (uid) => { forget(`chat:${uid}:`); forget("inbox:"); };
 const CONVERSATIONS = "conversations";
 const MESSAGES = "messages";
 const MAX_BODY = 4000;
@@ -96,7 +100,7 @@ module.exports.ListConversations = catchAsync(async (req, res) => {
   if (status) q = q.where("status", "==", status);
   // Threads nobody has written to yet have no lastMessageAt and would be
   // dropped by the ordering, so they are excluded deliberately.
-  const snap = await q.orderBy("lastMessageAt", "desc").limit(size).get();
+  const snap = await remember(`inbox:${status || ""}:${size}`, CHAT_TTL, () => q.orderBy("lastMessageAt", "desc").limit(size).get());
 
   const conversations = snap.docs.map(shapeConversation);
   // Threads saved without the student's name showed as "Student"; fill it
@@ -123,12 +127,14 @@ module.exports.ListConversations = catchAsync(async (req, res) => {
   });
 });
 
+const conversationOf = (uid) => remember(`chat:${uid}:info`, CHAT_TTL, () => db.collection(CONVERSATIONS).doc(uid).get());
+
 /** GET /api/chat/conversations/:studentUid */
 module.exports.GetConversation = catchAsync(async (req, res, next) => {
   const { studentUid } = req.params;
   assertCanAccess(req, studentUid);
 
-  const doc = await db.collection(CONVERSATIONS).doc(studentUid).get();
+  const doc = await conversationOf(studentUid);
   if (!doc.exists) {
     return next(new AppError("Conversation not found", 404));
   }
@@ -163,7 +169,7 @@ module.exports.ListMessages = catchAsync(async (req, res) => {
     if (cursor.exists) q = q.startAfter(cursor);
   }
 
-  const snap = await q.get();
+  const snap = req.query.before ? await q.get() : await remember(`chat:${studentUid}:messages:${size}`, CHAT_TTL, () => q.get());
   // Reversed so the client receives them oldest-first for display.
   const messages = snap.docs.map(shapeMessage).reverse();
 
@@ -238,6 +244,7 @@ module.exports.SendMessage = catchAsync(async (req, res, next) => {
     { merge: true }
   );
   await batch.commit();
+  changed(studentUid);
 
   // Tell the student when staff reply; they may not have the chat open.
   if (senderRole === "admin") {
@@ -270,7 +277,12 @@ module.exports.MarkRead = catchAsync(async (req, res) => {
   assertCanAccess(req, studentUid);
 
   const field = isAdmin(req) ? "unreadForAdmin" : "unreadForStudent";
-  await db.collection(CONVERSATIONS).doc(studentUid).set({ [field]: 0 }, { merge: true });
+  // Open chats send this on every refresh; only write when something was unread.
+  const known = await conversationOf(studentUid);
+  if (!known.exists || known.data()[field] !== 0) {
+    await db.collection(CONVERSATIONS).doc(studentUid).set({ [field]: 0 }, { merge: true });
+    changed(studentUid);
+  }
 
   res.status(200).json({ status: "ok", message: "Marked as read", data: { [field]: 0 } });
 });
@@ -285,5 +297,6 @@ module.exports.SetStatus = catchAsync(async (req, res, next) => {
   }
 
   await db.collection(CONVERSATIONS).doc(studentUid).set({ status }, { merge: true });
+  changed(studentUid);
   res.status(200).json({ status: "ok", message: `Conversation ${status}`, data: { status } });
 });

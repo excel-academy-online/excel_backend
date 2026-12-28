@@ -44,8 +44,8 @@ exports.StudentDetail = catchAsync(async (req, res, next) => {
 /** GET /api/auth/fetch-by-gender?requiredGender=male - how many students. */
 exports.UsersByGender = catchAsync(async (req, res) => {
   const wanted = String(req.query.requiredGender || "").trim().toLowerCase();
-  const snap = await db.collection("users").get();
-  const studentNumber = snap.docs.filter((d) => String(d.data().gender || "").trim().toLowerCase() === wanted).length;
+  const users = await require("../utils/bigLists").userDocs();
+  const studentNumber = users.filter((d) => String(d.data().gender || "").trim().toLowerCase() === wanted).length;
   res.status(200).json({ status: "ok", message: "Students counted", studentNumber });
 });
 
@@ -55,19 +55,19 @@ exports.SearchEverything = catchAsync(async (req, res) => {
   if (!term) return res.status(200).json({ success: true, status: "ok", resultFromCourses: [], resultFromPrograms: [], resultFromStudents: [] });
   const has = (...vals) => vals.some((v) => String(v || "").toLowerCase().includes(term));
   const [courses, programs, users] = await Promise.all([
-    db.collection("courses").get(),
+    require("../utils/bigLists").courseDocs(),
     db.collection("programs").get(),
-    db.collection("users").get(),
+    require("../utils/bigLists").userDocs(),
   ]);
   res.status(200).json({
     success: true,
     status: "ok",
-    resultFromCourses: courses.docs
+    resultFromCourses: courses
       .map((d) => ({ ...d.data(), id: d.id, lesson: undefined }))
       .filter((c) => Number(c.status) === 1 && has(c.title, c.description, c.level, c.creator))
       .slice(0, 50),
     resultFromPrograms: programs.docs.map((d) => ({ ...d.data(), id: d.id })).filter((p) => has(p.program_name, p.description)).slice(0, 20),
-    resultFromStudents: users.docs.map((d) => ({ ...d.data(), id: d.data().id || d.id })).filter((u) => has(u.name, u.username, u.email)).slice(0, 20),
+    resultFromStudents: users.map((d) => ({ ...d.data(), id: d.data().id || d.id })).filter((u) => has(u.name, u.username, u.email)).slice(0, 20),
   });
 });
 

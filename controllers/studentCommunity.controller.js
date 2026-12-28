@@ -86,8 +86,15 @@ const adminOf = (g, who) => {
 
 /** When this student last opened each group: { groupId: ISO time }. */
 const readsRef = (uid) => db.collection("communityReads").doc(uid);
-const markSeen = (uid, groupId) =>
-  readsRef(uid).set({ [groupId]: new Date().toISOString() }, { merge: true }).catch(() => {});
+const lastSeen = new Map(); // "uid:group" -> when we last saved it
+/** Saved again only when there is something newer: open groups refresh every few seconds. */
+const markSeen = (uid, groupId, newest) => {
+  const key = `${uid}:${groupId}`;
+  if (newest && (lastSeen.get(key) || 0) > new Date(newest).getTime() + 1000) return null; // message times are whole seconds
+  if (lastSeen.size > 5000) lastSeen.clear();
+  lastSeen.set(key, Date.now());
+  return readsRef(uid).set({ [groupId]: new Date().toISOString() }, { merge: true }).catch(() => lastSeen.delete(key));
+};
 
 const previewOf = (m) =>
   String(m.comment || "").slice(0, 120) || ((m.mediaTypes || [])[0] === "pdf" ? "Sent a PDF" : (m.media || []).length ? "Sent a photo" : "");
@@ -135,12 +142,7 @@ exports.ListGroups = catchAsync(async (req, res) => {
       groups.flatMap((d) => [...membersOf(d.data()).slice(-5), d.data().userId, (liveMessages(d.data()).slice(-1)[0] || {}).sender, (d.data().groupAdmin || {}).uid].filter(Boolean))
     ),
   ];
-  const docs = ids.length ? await db.getAll(...ids.map((id) => db.collection("users").doc(id))) : [];
-  const who = Object.fromEntries(
-    docs
-      .filter((u) => u.exists)
-      .map((u) => [u.id, { photo: u.data().dp || null, name: u.data().name || u.data().username || (u.data().email || "").split("@")[0] }])
-  );
+  const who = await people(ids);
   const seen = await readsRef(req.uid).get();
   const data = groups.map((d) => shapeGroup(d, req.uid, who, seen.exists ? seen.data() : {}));
   res.status(200).json({ status: "ok", message: "Groups fetched", data });
@@ -159,7 +161,7 @@ exports.ListMessages = catchAsync(async (req, res) => {
   const all = liveMessages(snap.data());
   const who = await people(all.map((m) => m.sender));
   const byId = Object.fromEntries(all.map((m) => [m.id, m]));
-  await markSeen(req.uid, snap.id);
+  await markSeen(req.uid, snap.id, (all[all.length - 1] || {}).dateCreated || "2000-01-01");
   const messages = all.map((m) => {
     const author = who[m.sender] || {};
     const quoted = m.replyTo && (byId[m.replyTo.id] || m.replyTo);
