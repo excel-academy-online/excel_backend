@@ -180,6 +180,33 @@ exports.RemoveMaterial = catchAsync(async (req, res, next) => {
   res.status(200).json({ status: "ok", message: "File deleted", data: {} });
 });
 
+/**
+ * GET /api/course/:courseId/delete-check - asked before a course is deleted.
+ * `videos` are the files no other course uses. Students who paid keep a deleted
+ * course, so when there are any (or old students still to get it back) none are offered.
+ */
+exports.DeleteCheck = catchAsync(async (req, res, next) => {
+  const id = String(req.params.courseId);
+  const { videosOf } = require("./videos.controller");
+  const docs = await require("../utils/bigLists").courseDocs();
+  const course = docs.find((d) => d.id === id);
+  if (!course) return next(new AppError("Course not found", 404));
+  const size = async (q) => (await q.count().get()).data().count;
+  const [students, returning] = await Promise.all([
+    size(db.collection("enrollments").where("course_id", "==", id)),
+    size(db.collection("studentRecovery").where("courseIds", "array-contains", id)),
+  ]);
+  const elsewhere = new Set(docs.filter((d) => d.id !== id).flatMap((d) => [...videosOf(d.data())]));
+  const mine = [...videosOf(course.data())];
+  const only = mine.filter((v) => !elsewhere.has(v));
+  const paid = students + returning > 0;
+  res.status(200).json({
+    status: "ok",
+    message: "Delete check",
+    data: { students, returning, videos: paid ? [] : only, shared: mine.length - only.length },
+  });
+});
+
 /** PATCH /api/course/:courseId/edit  { title?, description?, price?, cancelPrice?, program?, level?, package?, status?, isFree? } */
 exports.UpdateCourse = catchAsync(async (req, res, next) => {
   const ref = db.collection("courses").doc(String(req.params.courseId));

@@ -7,7 +7,6 @@
  * somewhere inside a course's `lesson` tree. We walk every course and map
  * each file path (relative to uploads/) to the lessons that point at it.
  */
-const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 
 const BASE = (process.env.VIDEO_BASE_URL || "https://courses.excelacademyonline.com/wp-content/uploads").replace(/\/+$/, "") + "/";
@@ -22,6 +21,18 @@ function relOf(url) {
     return url.slice(BASE.length).split("?")[0];
   }
 }
+
+/** Every video file (path under uploads/) one course's lessons point at. */
+exports.videosOf = (course) => {
+  const found = new Set();
+  (function walk(v) {
+    if (typeof v === "string") {
+      const rel = relOf(v);
+      if (rel && /\.(mp4|m4v|mov|webm)$/i.test(rel)) found.add(rel);
+    } else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  })(course.lesson || []);
+  return found;
+};
 
 /** GET /api/videos/usage - { "2022/10/x.mp4": [{ courseId, courseTitle, section, lesson, status }] } */
 exports.Usage = catchAsync(async (req, res) => {

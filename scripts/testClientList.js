@@ -53,6 +53,7 @@ const FILES = "https://courses.excelacademyonline.com/wp-content/uploads/app-fil
   app.get("/notifications", notes.ListNotifications);
   app.get("/course/:courseId", course.GetCourseDetails);
   app.delete("/course/:courseId/materials", c.RemoveMaterial);
+  app.get("/course/:courseId/delete-check", c.DeleteCheck);
   app.patch("/course/:courseId/reorder", c.Reorder);
   app.patch("/course/:courseId/edit", c.UpdateCourse);
   app.get("/programmes", c.PublicProgrammes);
@@ -120,6 +121,19 @@ const FILES = "https://courses.excelacademyonline.com/wp-content/uploads/app-fil
   await go("PATCH", "/course/c1/edit", { creator: "Jane Doe, ACA", description: "All you need" });
   const seen = (await go("GET", "/course/c1", null, { uid: "ada" })).courseDetails;
   ok("instructor and description reach students at once", seen.creator === "Jane Doe, ACA" && seen.description === "All you need", seen);
+
+  // Deleting a course: which videos may go with it
+  const v = (n) => `https://courses.excelacademyonline.com/wp-content/uploads/2026/12/${n}.mp4`;
+  const with_ = (...n) => ({ title: "D", status: 1, lesson: [{ session_id: "s", content: n.map((x) => item(x, v(x))).concat(item("doc", pdf)) }] });
+  Object.assign(box.store.courses, { d1: with_("one", "both"), d2: with_("both", "two"), d3: with_("three") });
+  box.store.enrollments.x = { student_id: "ada", course_id: "d2" };
+  box.store.studentRecovery = { old: { courseIds: ["d3"] } };
+  course._resetCatalogueCache();
+  const check = async (i) => (await go("GET", `/course/${i}/delete-check`)).data;
+  const d1 = await check("d1"), d2 = await check("d2"), d3 = await check("d3");
+  ok("only videos no other course uses are offered", d1.videos.join() === "2026/12/one.mp4" && d1.shared === 1 && d1.students === 0, d1);
+  ok("none when someone paid for the course", d2.videos.length === 0 && d2.students === 1, d2);
+  ok("none when an old student is still to get it back", d3.videos.length === 0 && d3.returning === 1, d3);
 
   // Programmes
   ok("a programme can be created", (await go("POST", "/programmes", { code: "PMP", label: "Project Management", levels: ["One"] })).code === 201);

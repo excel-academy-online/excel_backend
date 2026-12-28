@@ -7,7 +7,7 @@ function query(colPath, conds = [], order = null, max = Infinity) {
   const run = () => {
     let docs = Object.entries(colOf(colPath))
       .filter(([, d]) => conds.every(([f, op, v]) =>
-        op === "==" ? d[f] === v : op === "in" ? v.includes(d[f]) : op === ">=" ? d[f] >= v : op === ">" ? d[f] > v : false))
+        op === "==" ? d[f] === v : op === "array-contains" ? (d[f] || []).includes(v) : op === "in" ? v.includes(d[f]) : op === ">=" ? d[f] >= v : op === ">" ? d[f] > v : false))
       .map(([id, d]) => snapOf(colPath, id, d));
     if (order) {
       const [field, dir] = order;
