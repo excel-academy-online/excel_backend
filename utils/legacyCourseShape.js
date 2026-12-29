@@ -88,6 +88,8 @@ function legacyCourse(course, { owned = false, withLessons = true } = {}) {
     level: course.level || "",
     // Programme code (ICAN, ACCA, ...) so the app lists each programme's own courses.
     program: programmeOf(course),
+    // Anyone may watch this one: it is how a student sees what they are buying.
+    previewVideo: course.previewVideo || "",
     status: course.status,
     subscribers: [],
     owned,

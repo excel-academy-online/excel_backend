@@ -53,6 +53,7 @@ const FILES = "https://courses.excelacademyonline.com/wp-content/uploads/app-fil
   app.get("/notifications", notes.ListNotifications);
   app.get("/course/:courseId", course.GetCourseDetails);
   app.delete("/course/:courseId/materials", c.RemoveMaterial);
+  app.delete("/course/:courseId/lessons", c.RemoveLesson);
   app.get("/course/:courseId/delete-check", c.DeleteCheck);
   app.patch("/course/:courseId/reorder", c.Reorder);
   app.patch("/course/:courseId/edit", c.UpdateCourse);
@@ -134,6 +135,24 @@ const FILES = "https://courses.excelacademyonline.com/wp-content/uploads/app-fil
   ok("only videos no other course uses are offered", d1.videos.join() === "2026/12/one.mp4" && d1.shared === 1 && d1.students === 0, d1);
   ok("none when someone paid for the course", d2.videos.length === 0 && d2.students === 1, d2);
   ok("none when an old student is still to get it back", d3.videos.length === 0 && d3.returning === 1, d3);
+
+  // Deleting lessons and sections, and the preview video
+  Object.assign(box.store.courses, { e1: { title: "E", status: 1, lesson: [{ session_id: "s", content: [item("x1", v("x1")), item("x2", v("x2")), item("one", v("both"))] }, { session_id: "z", content: [item("z", v("z"))] }] } });
+  course._resetCatalogueCache();
+  const cut = (b) => go("DELETE", "/course/e1/lessons", b);
+  const left = () => box.store.courses.e1.lesson.map((l) => l.content.map((x) => x.id).join("")).join("|");
+  ok("a stale list can't delete the wrong lesson", (await cut({ sessionId: "s", index: 0, contentId: "x2" })).code === 409 && left() === "x1x2one|z");
+  const cut1 = await cut({ sessionId: "s", index: 0, contentId: "x1" });
+  ok("a lesson can be deleted, and its unused video is named", cut1.data.videos.join() === "2026/12/x1.mp4" && left() === "x2one|z", cut1);
+  ok("a video another course uses is not named", (await cut({ sessionId: "s", index: 1, contentId: "one" })).data.videos.length === 0 && left() === "x2|z");
+  ok("only our own videos can be the preview", (await go("PATCH", "/course/e1/edit", { previewVideo: "https://evil/x.mp4" })).code === 400);
+  await go("PATCH", "/course/e1/edit", { previewVideo: v("x2") });
+  const guest = await go("GET", "/course/e1", null, { uid: "bola" });
+  ok("anyone can watch the preview, and nothing else", guest.courseDetails.previewVideo === v("x2") && !JSON.stringify(guest.courseDetails.lessons).includes("http"), guest);
+  ok("the preview's file is still in use when its lesson goes", (await cut({ sessionId: "s", index: 0, contentId: "x2" })).data.videos.length === 0);
+  ok("a whole section can be deleted", (await cut({ sessionId: "z" })).data.videos.join() === "2026/12/z.mp4" && left() === "");
+  await go("PATCH", "/course/e1/edit", { previewVideo: "" });
+  ok("the preview can be taken off", (await go("GET", "/course/e1", null, { uid: "bola" })).courseDetails.previewVideo === "");
 
   // Programmes
   ok("a programme can be created", (await go("POST", "/programmes", { code: "PMP", label: "Project Management", levels: ["One"] })).code === 201);

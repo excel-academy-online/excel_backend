@@ -181,6 +181,45 @@ exports.RemoveMaterial = catchAsync(async (req, res, next) => {
 });
 
 /**
+ * DELETE /api/course/:courseId/lessons { sessionId, index, contentId }
+ * Takes one lesson off a course; without `index`, the whole section.
+ * Answers with the video files nothing uses any more, for staff to delete or keep.
+ */
+exports.RemoveLesson = catchAsync(async (req, res, next) => {
+  const { sessionId, index, contentId } = req.body || {};
+  if (!sessionId) return next(new AppError("Say which section", 400));
+  const { videosOf } = require("./videos.controller");
+  const ref = db.collection("courses").doc(String(req.params.courseId));
+  let removed;
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new AppError("Course not found", 404);
+    const lesson = [...(snap.data().lesson || [])];
+    const at = lesson.findIndex((l) => String(l.session_id ?? l.id ?? "") === String(sessionId));
+    if (at < 0) throw new AppError("That section is no longer on the course", 404);
+    if (index === undefined) {
+      [removed] = lesson.splice(at, 1);
+    } else {
+      // The place and the id must agree, so a list that changed meanwhile can't cost another lesson.
+      const content = [...(lesson[at].content || [])];
+      const item = content[Number(index)];
+      if (!item || String(item.id ?? "") !== String(contentId ?? "")) throw new AppError("The list has changed. Refresh the page and try again.", 409);
+      content.splice(Number(index), 1);
+      removed = { content: [item] };
+      lesson[at] = { ...lesson[at], content };
+    }
+    tx.set(ref, { lesson }, { merge: true });
+  });
+  require("./course.controller")._resetCatalogueCache();
+  const used = new Set((await require("../utils/bigLists").courseDocs()).flatMap((d) => [...videosOf(d.data())]));
+  res.status(200).json({
+    status: "ok",
+    message: index === undefined ? "Section deleted" : "Lesson deleted",
+    data: { videos: [...videosOf({ lesson: [removed] })].filter((v) => !used.has(v)) },
+  });
+});
+
+/**
  * GET /api/course/:courseId/delete-check - asked before a course is deleted.
  * `videos` are the files no other course uses. Students who paid keep a deleted
  * course, so when there are any (or old students still to get it back) none are offered.
@@ -223,6 +262,14 @@ exports.UpdateCourse = catchAsync(async (req, res, next) => {
   if (b.description !== undefined) patch.description = String(b.description).slice(0, 5000);
   // Instructor's name, shown on the course page in the app and website.
   if (b.creator !== undefined) patch.creator = String(b.creator).trim().slice(0, 120);
+  // A video anyone can watch before buying. "" takes it off.
+  if (b.previewVideo !== undefined) {
+    const link = String(b.previewVideo).trim();
+    if (link && !(require("./videos.controller").relOf(link) && kindOf({ url: link }) === "video")) {
+      return next(new AppError("Choose a video uploaded here", 400));
+    }
+    patch.previewVideo = link;
+  }
   for (const k of ["price", "cancelPrice"]) {
     if (b[k] === undefined) continue;
     const n = Number(String(b[k]).replace(/[^0-9.]/g, ""));

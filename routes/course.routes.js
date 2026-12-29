@@ -88,6 +88,7 @@ router.patch("/programmes/:code", ...requireAdmin, courseAdmin.EditProgramme);
 router.patch("/:courseId/edit", ...requireAdmin, upload.single("image"), courseAdmin.UpdateCourse);
 router.patch("/:courseId/reorder", ...requireAdmin, courseAdmin.Reorder);
 router.delete("/:courseId/materials", ...requireAdmin, courseAdmin.RemoveMaterial);
+router.delete("/:courseId/lessons", ...requireAdmin, courseAdmin.RemoveLesson);
 router.get("/:courseId/delete-check", ...requireAdmin, courseAdmin.DeleteCheck);
 
 // Course reviews: anyone reads, enrolled students write their own.

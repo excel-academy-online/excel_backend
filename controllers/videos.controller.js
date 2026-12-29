@@ -22,6 +22,8 @@ function relOf(url) {
   }
 }
 
+exports.relOf = relOf;
+
 /** Every video file (path under uploads/) one course's lessons point at. */
 exports.videosOf = (course) => {
   const found = new Set();
@@ -30,7 +32,7 @@ exports.videosOf = (course) => {
       const rel = relOf(v);
       if (rel && /\.(mp4|m4v|mov|webm)$/i.test(rel)) found.add(rel);
     } else if (v && typeof v === "object") Object.values(v).forEach(walk);
-  })(course.lesson || []);
+  })([course.lesson || [], course.previewVideo || ""]);
   return found;
 };
 
@@ -45,6 +47,8 @@ exports.Usage = catchAsync(async (req, res) => {
     const c = d.data();
     const courseTitle = c.title || d.id;
     const status = Number(c.status) === 1 ? "published" : "hidden";
+    const preview = relOf(c.previewVideo);
+    if (preview) (usage[preview] = usage[preview] || []).push({ courseId: d.id, courseTitle, section: "Before buying", lesson: "Preview video", status });
     for (const section of c.lesson || []) {
       const sectionName = section.session_name || section.title || "";
       for (const item of section.content || []) {
