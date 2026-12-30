@@ -11,7 +11,8 @@ const { courseProgress } = require("../utils/courseProgress");
 const { legacyCourse } = require("../utils/legacyCourseShape");
 
 module.exports.MyCourses = catchAsync(async (req, res) => {
-  const snap = await db.collection("enrollments").where("student_id", "==", req.uid).get();
+  // Fresh each time, or the last answer when Firestore can't reply.
+  const snap = await require("../utils/readCache").remember(`own:${req.uid}:`, 0, () => db.collection("enrollments").where("student_id", "==", req.uid).get());
   const enrolments = snap.docs
     .map((d) => d.data())
     .filter((e) => (e.status || "active") === "active");

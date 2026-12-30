@@ -48,4 +48,4 @@ function forget(prefix) {
   }
 }
 
-module.exports = { remember, forget, _clear: () => store.clear() };
+module.exports = { remember, forget, unavailable, _clear: () => store.clear() };

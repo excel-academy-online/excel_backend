@@ -170,7 +170,7 @@ exports.RemoveMaterial = catchAsync(async (req, res, next) => {
     if (!gone) throw new AppError("That file is no longer on the course", 404);
     tx.set(ref, { lesson }, { merge: true });
   });
-  require("./course.controller")._resetCatalogueCache();
+  require("./course.controller")._resetCatalogueCache(req.params.courseId);
   // The same file can be on two courses (a full course and its revision copy).
   const used = (await require("../utils/bigLists").courseDocs()).some((d) => JSON.stringify(d.data().lesson || []).includes(JSON.stringify(url)));
   if (!used) {
@@ -210,7 +210,7 @@ exports.RemoveLesson = catchAsync(async (req, res, next) => {
     }
     tx.set(ref, { lesson }, { merge: true });
   });
-  require("./course.controller")._resetCatalogueCache();
+  require("./course.controller")._resetCatalogueCache(req.params.courseId);
   const used = new Set((await require("../utils/bigLists").courseDocs()).flatMap((d) => [...videosOf(d.data())]));
   res.status(200).json({
     status: "ok",
@@ -317,7 +317,7 @@ exports.UpdateCourse = catchAsync(async (req, res, next) => {
   patch.dateUpdated = new Date().toISOString();
   await ref.set(patch, { merge: true });
   // The app's catalogue is cached for a minute; show the change straight away.
-  require("./course.controller")._resetCatalogueCache();
+  require("./course.controller")._resetCatalogueCache(req.params.courseId);
 
   res.status(200).json({ status: "ok", message: "Course updated", data: { id: snap.id, ...patch } });
 });

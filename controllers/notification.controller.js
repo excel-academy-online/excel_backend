@@ -176,7 +176,7 @@ exports.ListNotifications = catchAsync(async (req, res) => {
   const [mine, broadcasts, prof, user] = await Promise.all([
     remember(`notes:${req.uid}:`, NEWS_TTL, () => itemsOf(req.uid).orderBy("createdAt", "desc").limit(LIST_LIMIT).get()),
     latestBroadcasts(),
-    profile(req.uid).get(),
+    remember(`profile:${req.uid}`, 0, () => profile(req.uid).get()),
     admin.auth().getUser(req.uid).catch(() => null),
   ]);
   const seenAt = (prof.exists && prof.data().notificationsSeenAt) || "";

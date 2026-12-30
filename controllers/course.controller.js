@@ -1874,7 +1874,7 @@ module.exports.GetCourseDetails = catchAsync(async (req, res, next) => {
     // Owners also get which lessons they've watched, so the app can tick them.
     if (owned) {
       const { db } = require("../firebaseadminvar");
-      const enrol = await db.collection("enrollments").doc(`${req.uid}_${courseId}`).get();
+      const enrol = await require("../utils/readCache").remember(`own:${req.uid}:${courseId}:progress`, 0, () => db.collection("enrollments").doc(`${req.uid}_${courseId}`).get());
       const progress = (enrol.exists && enrol.data().progress) || {};
       const p = require("../utils/courseProgress").courseProgress(innerCourseId, progress.completedModules);
       courseDetails.completedModules = progress.completedModules || [];
@@ -1908,10 +1908,13 @@ async function allCoursesCached() {
   catalogueCache = { at: Date.now(), data };
   return data;
 }
-module.exports._resetCatalogueCache = () => {
+/** [id]: the one course that changed. Without it every course is read again. */
+module.exports._resetCatalogueCache = (id) => {
   catalogueCache = null;
   dashCoursesCache = null;
-  require("../utils/bigLists").forgetCourses();
+  const lists = require("../utils/bigLists");
+  if (id) lists.courseChanged(id);
+  else lists.forgetCourses();
   // "Popular / new" lists are built from the same courses.
   require("./discover.controller")._resetCache();
 };
@@ -1929,7 +1932,11 @@ module.exports.GetAllCourses = catchAsync(async (req, res, next) => {
     // anything, and one call carrying every URL would be a free download list.
     const [ownedIds, ratings] = await Promise.all([
       ownedCourseIds(req.uid),
-      require("./review.controller").ratingsByCourse(),
+      require("./review.controller").ratingsByCourse().catch((e) => {
+        // Stars are an extra: never hide the courses because they could not be read.
+        console.error("Ratings:", e.message);
+        return {};
+      }),
     ]);
     const owned = new Set(ownedIds);
     AllCourses = AllCourses.filter((c) => Number(c.status) === 1).map((c) =>

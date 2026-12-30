@@ -9,6 +9,8 @@ const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const { programmeOf } = require("../utils/programmes");
 
+const { remember } = require("../utils/readCache");
+
 const count = async (q) => (await q.count().get()).data().count;
 
 exports.Overview = catchAsync(async (req, res) => {
@@ -22,7 +24,7 @@ exports.Overview = catchAsync(async (req, res) => {
     count(db.collection("gamification").where("status", "==", 1)),
     count(db.collection("quizResults")),
     count(db.collection("conversations").where("status", "==", "open")),
-    db.collection("orders").where("status", "==", "completed").get(),
+    remember("orders:completed", 15 * 60 * 1000, () => db.collection("orders").where("status", "==", "completed").get()),
     db.collection("payouts").where("status", "==", "pending").get(),
   ]);
 

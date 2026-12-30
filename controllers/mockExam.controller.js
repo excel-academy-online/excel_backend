@@ -12,6 +12,7 @@
  * Answers never leave the server until an attempt is submitted. An attempt can
  * be paused and continued later with the time that was left.
  */
+const { remember } = require("../utils/readCache");
 const { db } = require("../firebaseadminvar");
 const catchAsync = require("../utils/errors/catchAsync");
 const AppError = require("../utils/errors/AppError");
@@ -240,7 +241,11 @@ exports.Discard = catchAsync(async (req, res) => {
 
 /** GET /api/mock-exams/admin/all - every mock exam with how often it's taken. */
 exports.AdminList = catchAsync(async (req, res) => {
-  const [exams, attempts] = await Promise.all([db.collection(EXAMS).get(), db.collection(ATTEMPTS).get()]);
+  const [exams, attempts] = await Promise.all([
+    // Every course page in the admin asks for this. index.js forgets it when staff change an exam.
+    remember("mocks:exams", 15 * 60 * 1000, () => db.collection(EXAMS).get()),
+    remember("mocks:attempts", 5 * 60 * 1000, () => db.collection(ATTEMPTS).get()),
+  ]);
   const stats = {};
   attempts.docs.forEach((d) => {
     const a = d.data();

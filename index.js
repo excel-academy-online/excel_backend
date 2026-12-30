@@ -96,31 +96,8 @@ app.get("/health", (req, res) =>
   res.status(200).json({ status: "ok", uptime: process.uptime() })
 );
 
-// The app's course catalogue is cached (it was re-read from Firestore every
-// minute). Any successful change to courses - on these routes - clears it at
-// once, so students never see a stale catalogue.
-app.use(["/api/course", "/api/dashboard", "/api/videos", "/api/create-course", "/api/course-upload"], (req, res, next) => {
-  if (req.method !== "GET") {
-    res.on("finish", () => {
-      if (res.statusCode < 400) require("./controllers/course.controller")._resetCatalogueCache();
-    });
-  }
-  next();
-});
-
-// The shared student and enrolment lists: a change made by staff shows at once,
-// a student's own (a purchase, a new account) within five minutes.
-app.use("/api", (req, res, next) => {
-  if (req.method !== "GET") {
-    res.on("finish", () => {
-      if (res.statusCode < 400 && ["admin", "superadmin"].includes(req.role) && !/chat|session|recovery|notifications/.test(req.originalUrl)) {
-        require("./controllers/student.controller").clearStudentsCache();
-      }
-      if (res.statusCode < 400 && req.originalUrl.startsWith("/api/gamification")) require("./utils/readCache").forget("questions:");
-    });
-  }
-  next();
-});
+// What is kept in memory is forgotten the moment someone changes it.
+app.use("/api", require("./utils/forgetOnChange"));
 
 app.use("/api", videoRouter);
 app.use("/api/auth", userRouter);
